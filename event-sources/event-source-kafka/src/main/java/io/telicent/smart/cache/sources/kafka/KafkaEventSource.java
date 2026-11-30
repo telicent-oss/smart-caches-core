@@ -537,8 +537,9 @@ public class KafkaEventSource<TKey, TValue>
         if (Thread.currentThread() != this.pollThread) {
             // If we've got the lag cached from a previous on-thread remaining() call can also use that directly here
             // to return an accurate remaining() count
-            if (this.kafkaLag != null) {
-                return this.kafkaLag + events.size();
+            final Long cachedLag = this.kafkaLag;
+            if (cachedLag != null) {
+                return cachedLag + events.size();
             }
             // If nothing cached then for any other thread we instead use the lastObservedLag value that we update from
             // the polling thread periodically.
