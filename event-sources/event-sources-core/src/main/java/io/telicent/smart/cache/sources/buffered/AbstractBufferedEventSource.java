@@ -20,7 +20,7 @@ import io.telicent.smart.cache.sources.EventSource;
 
 import java.time.Duration;
 import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 /**
  * An abstract event source implementation that uses an internal buffer.
@@ -61,8 +61,16 @@ public abstract class AbstractBufferedEventSource<TIntermediate, TKey, TValue> i
     protected volatile boolean closed = false;
     /**
      * The buffer of intermediate events
+     * <p>
+     * A thread-safe queue that keeps a count of its elements, so that {@link Queue#size()} takes constant time.
+     * </p>
+     * <p>
+     * Historically we used {@link java.util.concurrent.ConcurrentLinkedQueue} <strong>BUT</strong> that did not
+     * provide a constant time {@link Queue#size()} which meant if the consumer of a source called {@link #remaining()}
+     * too frequently we wasted a lot of time computing the size.
+     * </p>
      */
-    protected final Queue<TIntermediate> events = new ConcurrentLinkedQueue<>();
+    protected final Queue<TIntermediate> events = new LinkedBlockingQueue<>();
     private volatile boolean lastPollPaused = false;
 
     /**

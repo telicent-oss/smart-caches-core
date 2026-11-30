@@ -58,7 +58,7 @@ import static org.apache.commons.lang3.Strings.CI;
  */
 // java:S6213 - method name is published API; renaming would break consumers
 // java:S119 - TKey/TValue/TRequest generic naming convention is used across the codebase
-@SuppressWarnings({"java:S6213", "java:S119"})
+@SuppressWarnings({ "java:S6213", "java:S119" })
 public class KafkaEventSource<TKey, TValue>
         extends AbstractBufferedEventSource<ConsumerRecord<TKey, TValue>, TKey, TValue>
         implements PausableEventSource<TKey, TValue> {
@@ -121,6 +121,22 @@ public class KafkaEventSource<TKey, TValue>
     private volatile boolean resetInProgress = false;
 
     private Long lastObservedLag = null;
+    /**
+     * The lag Kafka reported across our topic(s) the first time {@link #remaining()} was called after the consumer was
+     * last polled or had its position moved, or {@code null} if it needs working out again.
+     * <p>
+     * Working out the lag asks the broker for the current end offsets of every assigned partition (see
+     * {@link io.telicent.smart.cache.sources.kafka.policies.AbstractReadPolicy#calculateLag(java.util.Collection)}),
+     * a network round trip.  Doing that for every event delivered from the buffer dominated the cost of reading topics
+     * of many small events, so the figure is instead worked out once per poll and reused until the next.
+     * </p>
+     * <p>
+     * This makes the lag a snapshot: events produced to the topic while the buffer is being drained are not counted
+     * until the consumer is next polled.  It is only kept when every topic reported its lag, so a topic whose lag is
+     * not yet known is asked again on the next call rather than left out until the next poll.
+     * </p>
+     */
+    private volatile Long kafkaLag = null;
 
     /**
      * Creates a new event source backed by a Kafka topic
@@ -300,6 +316,7 @@ public class KafkaEventSource<TKey, TValue>
      */
     @Override
     protected void whileDeliveryPaused(Duration timeout) {
+        forgetKafkaLag();
         Duration wait = timeout == null || timeout.compareTo(MAX_PAUSED_POLL) > 0 ? MAX_PAUSED_POLL : timeout;
         if (this.firstRun) {
             // Not yet connected to Kafka, so there's no group membership to keep alive
@@ -503,22 +520,55 @@ public class KafkaEventSource<TKey, TValue>
         return new KafkaEvent<>(internalEvent, this);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * For a Kafka source this is the lag Kafka reports plus the number of events buffered but not yet delivered.  The
+     * buffered count is always exact.  The lag is a snapshot taken the first time this is called after each poll of the
+     * consumer (or move of its position), so events produced to the topic while the buffer is being drained are only
+     * counted once the consumer is next polled.  Callers on any thread other than the polling thread get the figure last
+     * recorded by the polling thread.
+     * </p>
+     */
     @Override
     public Long remaining() {
         // A Kafka consumer is not thread safe so once we start consuming we can only get current directly from the
-        // consumer on the polling thread.  Therefore, for any other thread, we instead use the lastObservedLag value
-        // that we update from the polling thread periodically.
+        // consumer on the polling thread.
         if (Thread.currentThread() != this.pollThread) {
+            // If we've got the lag cached from a previous on-thread remaining() call can also use that directly here
+            // to return an accurate remaining() count
+            final Long cachedLag = this.kafkaLag;
+            if (cachedLag != null) {
+                return cachedLag + events.size();
+            }
+            // If nothing cached then for any other thread we instead use the lastObservedLag value that we update from
+            // the polling thread periodically.
             return this.lastObservedLag;
         }
 
-        List<Long> onTopicRemaining = this.topics.stream().map(this.readPolicy::currentLag).toList();
-        if (onTopicRemaining.stream().allMatch(Objects::isNull)) {
-            // No topics reported their remaining total so can't report right now
-            return null;
+        Long actualRemaining = this.kafkaLag;
+        if (actualRemaining == null) {
+            List<Long> onTopicRemaining = this.topics.stream().map(this.readPolicy::currentLag).toList();
+            if (onTopicRemaining.stream().allMatch(Objects::isNull)) {
+                // No topics reported their remaining total so can't report right now
+                return null;
+            }
+            actualRemaining = onTopicRemaining.stream().filter(Objects::nonNull).reduce(0L, Long::sum);
+            if (onTopicRemaining.stream().noneMatch(Objects::isNull)) {
+                // Only keep the figure if every topic reported, otherwise a topic whose lag isn't known yet would be
+                // left out of every answer until the next poll, rather than being asked again on the next call
+                this.kafkaLag = actualRemaining;
+            }
         }
-        Long actualRemaining = onTopicRemaining.stream().filter(Objects::nonNull).reduce(0L, Long::sum);
         return actualRemaining + events.size();
+    }
+
+    /**
+     * Forgets the lag Kafka last reported, called whenever the consumer is about to be polled or have its position
+     * moved, so that {@link #remaining()} works it out again afterwards
+     */
+    private void forgetKafkaLag() {
+        this.kafkaLag = null;
     }
 
     /**
@@ -542,7 +592,7 @@ public class KafkaEventSource<TKey, TValue>
      * @see io.telicent.smart.cache.sources.EventSource#processed(Collection)
      */
     @Override
-    public void processed(Collection<Event<?,?>> processedEvents) {
+    public void processed(Collection<Event<?, ?>> processedEvents) {
         // Compute the maximum processed offset for each topic partitions
         Map<TopicPartition, OffsetAndMetadata> commitOffsets = determineCommitOffsetsFromEvents(processedEvents);
 
@@ -616,7 +666,8 @@ public class KafkaEventSource<TKey, TValue>
      * @return Offsets to commit, may be empty if no Kafka events provided
      */
     @SuppressWarnings("rawtypes")
-    public static Map<TopicPartition, OffsetAndMetadata> determineCommitOffsetsFromEvents(Collection<Event<?, ?>> events) {
+    public static Map<TopicPartition, OffsetAndMetadata> determineCommitOffsetsFromEvents(
+            Collection<Event<?, ?>> events) {
         if (CollectionUtils.isEmpty(events)) {
             return Collections.emptyMap();
         }
@@ -746,6 +797,9 @@ public class KafkaEventSource<TKey, TValue>
     // java:S3776 - the body is short; the complexity is seven catch clauses each mapping a Kafka exception to an operator-actionable message, which is the documented taxonomy
     @SuppressWarnings("java:S3776")
     protected boolean tryFillBuffer(Duration timeout) {
+        // Polling the consumer is what changes the lag it reports
+        forgetKafkaLag();
+
         // Buffer up some more events
         ConsumerRecords<TKey, TValue> records;
         try {
@@ -933,6 +987,7 @@ public class KafkaEventSource<TKey, TValue>
      * @param offsets Offsets to reset to
      */
     private synchronized void performOffsetReset(Map<TopicPartition, Long> offsets) {
+        forgetKafkaLag();
         try {
             // Clear any currently buffered events and any delayed commits/resets, then ask the read policy to reset the
             // offsets
