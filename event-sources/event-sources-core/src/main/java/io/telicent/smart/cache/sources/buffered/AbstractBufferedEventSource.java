@@ -62,9 +62,12 @@ public abstract class AbstractBufferedEventSource<TIntermediate, TKey, TValue> i
     /**
      * The buffer of intermediate events
      * <p>
-     * A queue that keeps a count of its elements, so that {@code size()} takes constant time: sources report how much
-     * they have buffered once for every event they deliver, and a queue that has to be walked to be counted makes that
-     * cost grow with the size of the buffer.
+     * A thread-safe queue that keeps a count of its elements, so that {@link Queue#size()} takes constant time.
+     * </p>
+     * <p>
+     * Historically we used {@link java.util.concurrent.ConcurrentLinkedQueue} <strong>BUT</strong> that did not
+     * provide a constant time {@link Queue#size()} which meant if the consumer of a source called {@link #remaining()}
+     * too frequently we wasted a lot of time computing the size.
      * </p>
      */
     protected final Queue<TIntermediate> events = new LinkedBlockingQueue<>();

@@ -58,7 +58,7 @@ import static org.apache.commons.lang3.Strings.CI;
  */
 // java:S6213 - method name is published API; renaming would break consumers
 // java:S119 - TKey/TValue/TRequest generic naming convention is used across the codebase
-@SuppressWarnings({"java:S6213", "java:S119"})
+@SuppressWarnings({ "java:S6213", "java:S119" })
 public class KafkaEventSource<TKey, TValue>
         extends AbstractBufferedEventSource<ConsumerRecord<TKey, TValue>, TKey, TValue>
         implements PausableEventSource<TKey, TValue> {
@@ -516,9 +516,15 @@ public class KafkaEventSource<TKey, TValue>
     @Override
     public Long remaining() {
         // A Kafka consumer is not thread safe so once we start consuming we can only get current directly from the
-        // consumer on the polling thread.  Therefore, for any other thread, we instead use the lastObservedLag value
-        // that we update from the polling thread periodically.
+        // consumer on the polling thread.
         if (Thread.currentThread() != this.pollThread) {
+            // If we've got the lag cached from a previous on-thread remaining() call can also use that directly here
+            // to return an accurate remaining() count
+            if (this.kafkaLag != null) {
+                return this.kafkaLag + events.size();
+            }
+            // If nothing cached then for any other thread we instead use the lastObservedLag value that we update from
+            // the polling thread periodically.
             return this.lastObservedLag;
         }
 
@@ -564,7 +570,7 @@ public class KafkaEventSource<TKey, TValue>
      * @see io.telicent.smart.cache.sources.EventSource#processed(Collection)
      */
     @Override
-    public void processed(Collection<Event<?,?>> processedEvents) {
+    public void processed(Collection<Event<?, ?>> processedEvents) {
         // Compute the maximum processed offset for each topic partitions
         Map<TopicPartition, OffsetAndMetadata> commitOffsets = determineCommitOffsetsFromEvents(processedEvents);
 
@@ -638,7 +644,8 @@ public class KafkaEventSource<TKey, TValue>
      * @return Offsets to commit, may be empty if no Kafka events provided
      */
     @SuppressWarnings("rawtypes")
-    public static Map<TopicPartition, OffsetAndMetadata> determineCommitOffsetsFromEvents(Collection<Event<?, ?>> events) {
+    public static Map<TopicPartition, OffsetAndMetadata> determineCommitOffsetsFromEvents(
+            Collection<Event<?, ?>> events) {
         if (CollectionUtils.isEmpty(events)) {
             return Collections.emptyMap();
         }

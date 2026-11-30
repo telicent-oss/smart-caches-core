@@ -104,6 +104,10 @@ public interface EventSource<TKey, TValue> {
      * Callers <strong>MUST</strong> assume that this number may change over time, both as the calling process reads
      * events and as the event source is populated with further events.
      * </p>
+     * <p>
+     * For some sources computing this may incur a performance cost so callers should avoid calling this too often where
+     * possible.
+     * </p>
      *
      * @return Total remaining events, or {@code null} if currently unknown
      */
