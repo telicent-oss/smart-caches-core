@@ -122,11 +122,18 @@ public class KafkaEventSource<TKey, TValue>
 
     private Long lastObservedLag = null;
     /**
-     * The lag Kafka last reported across our topic(s), or {@code null} if it needs working out again.
+     * The lag Kafka reported across our topic(s) the first time {@link #remaining()} was called after the consumer was
+     * last polled or had its position moved, or {@code null} if it needs working out again.
      * <p>
-     * The consumer computes its lag from its own local state, which only changes when the consumer is polled or its
-     * position is moved.  So the figure is worked out once after each of those and reused by {@link #remaining()} until
-     * the next, rather than being worked out again for every event delivered from the buffer.
+     * Working out the lag asks the broker for the current end offsets of every assigned partition (see
+     * {@link io.telicent.smart.cache.sources.kafka.policies.AbstractReadPolicy#calculateLag(java.util.Collection)}),
+     * a network round trip.  Doing that for every event delivered from the buffer dominated the cost of reading topics
+     * of many small events, so the figure is instead worked out once per poll and reused until the next.
+     * </p>
+     * <p>
+     * This makes the lag a snapshot: events produced to the topic while the buffer is being drained are not counted
+     * until the consumer is next polled.  It is only kept when every topic reported its lag, so a topic whose lag is
+     * not yet known is asked again on the next call rather than left out until the next poll.
      * </p>
      */
     private volatile Long kafkaLag = null;
@@ -513,6 +520,16 @@ public class KafkaEventSource<TKey, TValue>
         return new KafkaEvent<>(internalEvent, this);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * For a Kafka source this is the lag Kafka reports plus the number of events buffered but not yet delivered.  The
+     * buffered count is always exact.  The lag is a snapshot taken the first time this is called after each poll of the
+     * consumer (or move of its position), so events produced to the topic while the buffer is being drained are only
+     * counted once the consumer is next polled.  Callers on any thread other than the polling thread get the figure last
+     * recorded by the polling thread.
+     * </p>
+     */
     @Override
     public Long remaining() {
         // A Kafka consumer is not thread safe so once we start consuming we can only get current directly from the
@@ -536,7 +553,11 @@ public class KafkaEventSource<TKey, TValue>
                 return null;
             }
             actualRemaining = onTopicRemaining.stream().filter(Objects::nonNull).reduce(0L, Long::sum);
-            this.kafkaLag = actualRemaining;
+            if (onTopicRemaining.stream().noneMatch(Objects::isNull)) {
+                // Only keep the figure if every topic reported, otherwise a topic whose lag isn't known yet would be
+                // left out of every answer until the next poll, rather than being asked again on the next call
+                this.kafkaLag = actualRemaining;
+            }
         }
         return actualRemaining + events.size();
     }

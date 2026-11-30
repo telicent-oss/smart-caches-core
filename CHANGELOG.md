@@ -3,9 +3,13 @@
 ## 1.12.2
 
 - Event Source improvements:
-    - `KafkaEventSource.remaining()` now works out the lag Kafka reports once after each poll of the consumer, rather
-      than for every event delivered, and the event buffer is counted in constant time.  The value returned is
-      unchanged.  This roughly halves the time taken to ingest a topic of many small events.
+    - `KafkaEventSource.remaining()` now asks the broker for the topic end offsets once after each poll of the
+      consumer, rather than for every event delivered, and the event buffer is counted in constant time.  This cuts
+      the time taken to ingest a topic of many small events by 40 to 45%.
+    - **Behaviour change**: the lag part of `remaining()` is now a snapshot taken once per poll.  Events produced to
+      the topic while the buffer is being drained are only counted once the consumer is next polled, so while a
+      producer is writing `remaining()` can under-count by up to what arrived during one buffer's worth of reading,
+      and may report 0 shortly before the next poll finds more events.  The buffered count is still exact.
 
 ## 1.12.1
 - Bug fix: corrected App Distribution Lifecycles state store behaviour

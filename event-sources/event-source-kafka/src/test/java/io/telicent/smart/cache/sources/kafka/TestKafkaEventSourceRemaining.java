@@ -37,8 +37,9 @@ import java.util.Set;
 
 /**
  * {@link KafkaEventSource#remaining()} is asked for once for every event a projector takes from the buffer, so it must
- * be cheap, and it must still be right: the lag Kafka reports plus what is buffered, at every event, and after
- * everything that moves the consumer's position.
+ * be cheap.  It is the lag Kafka reported after the last poll (or move of the consumer's position) plus what is
+ * buffered: the buffered count is exact at every event, and the lag is worked out again after everything that polls or
+ * moves the consumer, but events produced while the buffer is being drained are only counted after the next poll.
  */
 public class TestKafkaEventSourceRemaining {
 
@@ -56,13 +57,17 @@ public class TestKafkaEventSourceRemaining {
     }
 
     private MockKafkaEventSource<Integer, String> createSource(int events) {
+        return createSource(Set.of(TestKafkaEventSource.TEST_TOPIC), events);
+    }
+
+    private MockKafkaEventSource<Integer, String> createSource(Set<String> topics, int events) {
         List<Event<Integer, String>> data = new ArrayList<>();
         for (int i = 0; i < events; i++) {
             data.add(new SimpleEvent<>(Collections.emptyList(), i, "event-" + i));
         }
         this.policy = Mockito.spy(KafkaReadPolicies.<Integer, String>fromBeginning());
         this.sourceToClose = new MockKafkaEventSource<>(TestKafkaEventSource.DEFAULT_BOOTSTRAP_SERVERS,
-                                                        Set.of(TestKafkaEventSource.TEST_TOPIC),
+                                                        topics,
                                                         TestKafkaEventSource.TEST_GROUP,
                                                         StringSerializer.class.getCanonicalName(),
                                                         StringSerializer.class.getCanonicalName(), 100, this.policy,
@@ -129,6 +134,63 @@ public class TestKafkaEventSourceRemaining {
             Assert.assertEquals(source.remaining(), Long.valueOf(expected(source, 5 - taken)));
             Assert.assertEquals(source.remaining(), Long.valueOf(5 - taken));
         }
+    }
+
+    @Test
+    public void givenBufferedEvents_whenMoreEventsArriveWhileDraining_thenLagIsASnapshotUntilTheNextPoll() {
+        // Given: a fill of 10 events, one delivered, so the lag has been worked out
+        MockKafkaEventSource<Integer, String> source = createSource(10);
+        take(source);
+        Assert.assertEquals(source.remaining(), Long.valueOf(9));
+
+        // When: 5 more events are produced while the buffer is still being drained
+        MockConsumer<Integer, String> consumer = source.getMockConsumer();
+        consumer.updateEndOffsets(Map.of(PARTITION, 15L));
+        for (int offset = 10; offset < 15; offset++) {
+            consumer.addRecord(new ConsumerRecord<>(PARTITION.topic(), PARTITION.partition(), offset, offset,
+                                                    "event-" + offset));
+        }
+        take(source);
+
+        // Then: the consumer would now report them, but remaining() keeps the lag it took after the last poll, so it
+        // counts only what is buffered.  This is a deliberate change: asking the broker for its end offsets for every
+        // event delivered was most of the cost of reading topics of many small events.
+        Assert.assertEquals(expected(source, 8), 13L);
+        Assert.assertEquals(source.remaining(), Long.valueOf(8));
+
+        // And: once the buffer is drained it reports 0 even though more events are waiting...
+        for (int i = 0; i < 8; i++) {
+            take(source);
+        }
+        Assert.assertEquals(source.remaining(), Long.valueOf(0));
+
+        // ...until the next poll, after which they are counted again
+        take(source);
+        Assert.assertEquals(source.remaining(), Long.valueOf(expected(source, 4)));
+        Assert.assertEquals(source.remaining(), Long.valueOf(4));
+    }
+
+    @Test
+    public void givenATopicWhoseLagIsNotYetKnown_whenAskingRemaining_thenItIsAskedAgainRatherThanLeftOut() {
+        // Given: two topics, one of which can't report its lag yet
+        String other = TestKafkaEventSource.TEST_TOPIC + "-other";
+        MockKafkaEventSource<Integer, String> source = createSource(Set.of(TestKafkaEventSource.TEST_TOPIC, other), 0);
+        Mockito.doReturn(5L).when(this.policy).currentLag(TestKafkaEventSource.TEST_TOPIC);
+        Mockito.doReturn(null).when(this.policy).currentLag(other);
+        // Poll once so that this thread becomes the polling thread
+        Assert.assertNull(source.poll(POLL));
+        Assert.assertEquals(source.remaining(), Long.valueOf(5));
+
+        // When: its lag becomes known
+        Mockito.doReturn(3L).when(this.policy).currentLag(other);
+
+        // Then: it is counted straight away, not only after the next poll
+        Assert.assertEquals(source.remaining(), Long.valueOf(8));
+
+        // And: once every topic has reported, the figure is kept
+        Mockito.clearInvocations(this.policy);
+        Assert.assertEquals(source.remaining(), Long.valueOf(8));
+        Mockito.verify(this.policy, Mockito.never()).currentLag(Mockito.anyString());
     }
 
     @Test
