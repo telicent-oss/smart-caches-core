@@ -5,7 +5,8 @@
 - Event Source improvements:
     - `KafkaEventSource.remaining()` now asks the broker for the topic end offsets once after each poll of the
       consumer, rather than for every event delivered, and the event buffer is counted in constant time.  This cuts
-      the time taken to ingest a topic of many small events by 40 to 45%.
+      the time taken to ingest a topic of many small events by 40 to 45% for consumers that called 
+      `remaining()` frequently.
     - **Behaviour change**: the lag part of `remaining()` is now a snapshot taken once per poll.  Events produced to
       the topic while the buffer is being drained are only counted once the consumer is next polled, so while a
       producer is writing `remaining()` can under-count by up to what arrived during one buffer's worth of reading,
