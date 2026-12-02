@@ -19,10 +19,7 @@ import io.telicent.smart.cache.security.data.labels.SecurityLabelsParser;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.labels.SecurityLabels;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
-import org.apache.jena.fuseki.servlets.HttpAction;
 import org.apache.jena.sparql.core.DatasetGraph;
-
-import java.util.Optional;
 
 /**
  * Interface for authorizers, an authorizer is used to make data access decisions within the Platform
@@ -72,20 +69,6 @@ public interface DataAccessAuthorizer extends AutoCloseable {
      * @return true if the dataset is secured otherwise false
      */
     boolean isSecureDataset(DatasetGraph dataset);
-
-    /**
-     * Decides the dataset graph to expose for the given HTTP action, typically by wrapping or filtering the provided
-     * dataset graph based on the current user's security context
-     * <p>
-     * Implementations may return the original dataset graph unmodified, or may return a view of it that restricts
-     * access to only the data the current user is permitted to see.
-     * </p>
-     *
-     * @param action       the current HTTP action containing request and user context
-     * @param datasetGraph the underlying dataset graph
-     * @return an Optional of the dataset graph to use for this action, potentially filtered or wrapped
-     */
-    Optional<DatasetGraph> decideDataset(HttpAction action, DatasetGraph datasetGraph);
 
     /**
      * Closes this authorizer and releases any resources it holds

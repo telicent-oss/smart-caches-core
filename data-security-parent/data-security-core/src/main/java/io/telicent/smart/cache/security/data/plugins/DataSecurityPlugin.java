@@ -1,34 +1,27 @@
 /**
  * Copyright (C) Telicent Ltd
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
  */
 package io.telicent.smart.cache.security.data.plugins;
 
 import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
-import io.telicent.smart.cache.security.data.distribution.DistributionLifecycleFilters;
 import io.telicent.smart.cache.security.data.labels.*;
 import io.telicent.smart.cache.security.data.plugins.failsafe.FailSafeAuthorizer;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
-import org.apache.jena.fuseki.main.sys.FusekiModule;
-import org.apache.jena.fuseki.server.Operation;
 import org.apache.jena.graph.Node;
 import org.apache.jena.riot.lang.LabelToNode;
 import org.apache.jena.riot.system.SyntaxLabels;
 import org.apache.jena.sparql.core.DatasetGraph;
 
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Interface for data security plugins, primarily this provides access to the various interfaces since a plugin may wish
@@ -95,17 +88,8 @@ public interface DataSecurityPlugin {
     DataAccessAuthorizer prepareAuthorizer(RequestContext context);
 
     /**
-     * Prepares a Fuseki module that integrates security labels processing into the Fuseki server lifecycle
-     *
-     * @return Fuseki module
-     */
-    default Optional<FusekiModule> prepareLabelsModule() {
-        return Optional.empty();
-    }
-
-    /**
-     * Prepares a {@link DatasetGraphLabelled} view of the given dataset that allows security labels to be applied to
-     * data without any dependency on this plugin's underlying security implementation
+     * Prepares a {@link DatasetGraphLabelled} view of the given dataset that allows security labels to be
+     * queried/applied to data without any dependency on this plugin's underlying security implementation
      *
      * @param datasetGraph the dataset graph to adapt
      * @return an {@link Optional} containing the labelled dataset if this plugin can label the given dataset, or empty
@@ -116,8 +100,8 @@ public interface DataSecurityPlugin {
     }
 
     /**
-     * Gets the name of the graph that this plugin uses in data payloads, or in a dataset, to carry fine-grained security
-     * labels as metadata rather than as data
+     * Gets the name of the graph that this plugin uses in data payloads, or in a dataset, to carry fine-grained
+     * security labels as metadata rather than as data
      *
      * @return Labels graph name, or empty if this plugin does not use a labels graph
      */
@@ -133,33 +117,6 @@ public interface DataSecurityPlugin {
      */
     default LabelToNode prepareLabelToNode() {
         return SyntaxLabels.createLabelToNode();
-    }
-
-    /**
-     * Prepares distribution lifecycle filters for managing dataset lifecycle events during data distribution
-     *
-     * @return Distribution lifecycle filters
-     */
-    default Optional<DistributionLifecycleFilters> prepareDistributionLifecycleFilters() {
-        return Optional.empty();
-    }
-
-    /**
-     * Gets the set of Fuseki operations that are treated as read-only for the purposes of access control
-     *
-     * @return Read operations
-     */
-    default Set<Operation> getReadOperations() {
-        return Set.of();
-    }
-
-    /**
-     * Gets the set of Fuseki operations that require both read and write access for the purposes of access control
-     *
-     * @return Read-write operations
-     */
-    default Set<Operation> getReadWriteOperations() {
-        return Set.of();
     }
 
     /**

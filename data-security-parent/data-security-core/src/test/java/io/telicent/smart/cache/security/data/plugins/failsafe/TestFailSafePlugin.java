@@ -23,14 +23,11 @@ import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
 import io.telicent.smart.caches.configuration.auth.UserInfo;
 import org.apache.commons.lang3.RandomUtils;
-import org.apache.jena.fuseki.servlets.HttpAction;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
-
-import java.util.Optional;
 
 import static org.mockito.Mockito.mock;
 
@@ -149,16 +146,6 @@ public class TestFailSafePlugin extends AbstractDataSecurityPluginTests {
         // FailSafe always treats every dataset as secure so that access is always denied
         DatasetGraph dsg = DatasetGraphFactory.createTxnMem();
         Assert.assertTrue(FailSafeAuthorizer.INSTANCE.isSecureDataset(dsg));
-    }
-
-    @Test
-    public void givenFailSafeAuthorizer_whenDecidingDataset_thenReturnsNull() {
-        HttpAction action = mock(HttpAction.class);
-        DatasetGraph dsg = DatasetGraphFactory.createTxnMem();
-
-        Optional<DatasetGraph> result = FailSafeAuthorizer.INSTANCE.decideDataset(action, dsg);
-
-        Assert.assertTrue(result.isEmpty(), "FailSafeAuthorizer must deny all dataset access by returning empty");
     }
 
     @Test

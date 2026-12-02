@@ -30,8 +30,8 @@ import java.util.Optional;
  * A {@link DatasetGraph} whose quads can carry security labels, independent of any specific implementation that
  * provides the labelling.
  * <p>
- * This allows code that needs to write labelled data to do so without any dependency upon a
- * specific security implementation.  Plugins supply instances via
+ * This allows code that needs to write labelled data to do so without any dependency upon a specific security
+ * implementation.  Plugins supply instances via
  * {@link io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin#prepareLabelledDataset(DatasetGraph)}.
  * </p>
  * <p>
@@ -40,8 +40,8 @@ import java.util.Optional;
  * </p>
  * <p>
  * Deleting data through the {@link DatasetGraph} API does not remove its labels, otherwise a data producer could strip
- * labels by deleting and re-adding data.  Labels are only removed by an explicit call to
- * {@link #removeLabels(Quad)}, which is reserved for administrative operations (e.g. Distribution Management).
+ * labels by deleting and re-adding data.  Labels are only removed by an explicit call to {@link #removeLabels(Quad)},
+ * which is reserved for administrative operations (e.g. Distribution Management).
  * </p>
  */
 public interface DatasetGraphLabelled extends DatasetGraph {
@@ -105,6 +105,21 @@ public interface DatasetGraphLabelled extends DatasetGraph {
      * @throws DataSecurityException Thrown if the labels cannot be removed
      */
     void removeLabels(Quad quad) throws DataSecurityException;
+
+    /**
+     * Gets the labels associated with a given quad (if any)
+     *
+     * @param quad Quad
+     * @return Labels, or {@code null} if no relevant labels
+     */
+    SecurityLabels<?> labelForQuad(Quad quad);
+
+    /**
+     * Gets the default label for a dataset (if any)
+     *
+     * @return Default label, or {@code null} if no default label
+     */
+    SecurityLabels<?> defaultLabel();
 
     /**
      * Gets the underlying labels store for this dataset, if it has one that can be exposed as a Smart Cache Storage
