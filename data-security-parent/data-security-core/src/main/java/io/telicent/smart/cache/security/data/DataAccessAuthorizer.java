@@ -36,6 +36,7 @@ public interface DataAccessAuthorizer extends AutoCloseable {
     /**
      * Constant {@code false} value for use in implementations to make the code clearer to read
      */
+    @SuppressWarnings("unused")
     boolean FORBIDDEN = false;
 
     /**

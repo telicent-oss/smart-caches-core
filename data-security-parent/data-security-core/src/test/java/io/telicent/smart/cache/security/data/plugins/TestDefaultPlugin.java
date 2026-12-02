@@ -64,7 +64,6 @@ public class TestDefaultPlugin {
 
         // When and Then
         Assert.assertFalse(defaultPlugin.areLabelsStringSafe());
-        Assert.assertEquals(defaultPlugin.prepareLabelledDataset(null), Optional.empty());
         Assert.assertEquals(defaultPlugin.labelsGraphName(), Optional.empty());
         Assert.assertNotNull(defaultPlugin.prepareLabelToNode());
     }

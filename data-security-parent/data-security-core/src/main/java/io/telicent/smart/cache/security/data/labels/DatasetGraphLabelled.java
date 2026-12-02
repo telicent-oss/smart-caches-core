@@ -31,8 +31,7 @@ import java.util.Optional;
  * provides the labelling.
  * <p>
  * This allows code that needs to write labelled data to do so without any dependency upon a specific security
- * implementation.  Plugins supply instances via
- * {@link io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin#prepareLabelledDataset(DatasetGraph)}.
+ * implementation.
  * </p>
  * <p>
  * Reads and writes of data, and transactions, use the normal {@link DatasetGraph} API.  Implementations
@@ -68,18 +67,10 @@ public interface DatasetGraphLabelled extends DatasetGraph {
     Node labelsGraphName();
 
     /**
-     * Gets the parser for raw labels, e.g. the value of a {@code Security-Label} header, that is appropriate for this
-     * labelled dataset
-     *
-     * @return Labels parser
-     */
-    SecurityLabelsParser labelsParser();
-
-    /**
      * Applies the given labels to the given quads, which are expected to have already been written to this dataset
      *
      * @param quads  Quads to label
-     * @param labels Labels to apply, as produced by {@link #labelsParser()}
+     * @param labels Labels to apply
      */
     void addLabels(Collection<Quad> quads, SecurityLabels<?> labels);
 

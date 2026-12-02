@@ -1,5 +1,15 @@
 # Change Log
 
+## 2.0.0
+
+This is a major release with significant **breaking changes** to parts of the Data Security Plugin API.  These are
+purely the parts that encoded application specific functionality that was never intended to live in this API long term,
+and some of which have previously been marked `@Deprecated`.  However, downstream implementors will need to remove those
+API surfaces that are no longer present in order to compile against 2.0.0
+
+- Data Security Plugin improvements:
+    - **BREAKING** Removed remaining application specific functionality from the API.
+
 ## 1.12.2
 
 - Event Source improvements:
