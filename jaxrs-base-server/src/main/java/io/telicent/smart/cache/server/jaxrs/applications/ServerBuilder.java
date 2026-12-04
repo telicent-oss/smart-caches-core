@@ -593,7 +593,7 @@ public class ServerBuilder {
      * @return One per available processor, but at most {@code maxThreads} (and at least one)
      */
     static int selectorThreads(int maxThreads) {
-        return Math.max(1, Math.min(maxThreads, Runtime.getRuntime().availableProcessors()));
+        return Math.clamp(maxThreads, 1, Runtime.getRuntime().availableProcessors());
     }
 
     /**

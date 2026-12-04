@@ -34,6 +34,7 @@ import java.util.concurrent.*;
 final class GracefulServerShutdown {
     private GracefulServerShutdown() { }
 
+    @SuppressWarnings("java:S2095")
     static void stop(HttpServer server, long gracePeriod, TimeUnit unit) throws IOException {
         boolean unlimited = gracePeriod < 0;
         long budget = unlimited ? Long.MAX_VALUE : unit.toNanos(gracePeriod);
