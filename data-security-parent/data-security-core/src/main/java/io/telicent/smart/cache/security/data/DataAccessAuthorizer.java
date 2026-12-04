@@ -15,6 +15,8 @@
  */
 package io.telicent.smart.cache.security.data;
 
+import org.apache.jena.fuseki.servlets.HttpAction;
+
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsParser;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.labels.SecurityLabels;
@@ -71,6 +73,20 @@ public interface DataAccessAuthorizer extends AutoCloseable {
      * @return true if the dataset is secured otherwise false
      */
     boolean isSecureDataset(DatasetGraph dataset);
+
+    /**
+     * Legacy Fuseki dataset selection hook.
+     * @param action Fuseki request
+     * @param datasetGraph underlying dataset
+     * @return authorised view, or empty to deny access
+     * @deprecated Use {@link #decideDatasetForRequest(RequestContext, DatasetGraph)} for new integrations.
+     * Retained for compatibility until the next major release.
+     */
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Optional<DatasetGraph> decideDataset(HttpAction action,
+                                                DatasetGraph datasetGraph) {
+        return Optional.empty();
+    }
 
     /**
      * Selects a request-scoped view without coupling the caller to an HTTP server.

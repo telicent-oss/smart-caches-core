@@ -15,6 +15,10 @@
  */
 package io.telicent.smart.cache.security.data.plugins;
 
+import org.apache.jena.fuseki.main.sys.FusekiModule;
+import org.apache.jena.fuseki.server.Operation;
+import java.util.Set;
+
 import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
 import io.telicent.smart.cache.security.data.distribution.DistributionLifecycleFilters;
 import io.telicent.smart.cache.security.data.labels.*;
@@ -90,6 +94,33 @@ public interface DataSecurityPlugin {
      * @return Authorizer
      */
     DataAccessAuthorizer prepareAuthorizer(RequestContext context);
+
+    /**
+     * @return legacy Fuseki labels module
+     * @deprecated Only used by Fuseki integrations; retained until the next major release.
+     */
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Optional<FusekiModule> prepareLabelsModule() {
+        return Optional.empty();
+    }
+
+    /**
+     * @return legacy Fuseki read operations
+     * @deprecated Only used by Fuseki integrations; retained until the next major release.
+     */
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Set<Operation> getReadOperations() {
+        return Set.of();
+    }
+
+    /**
+     * @return legacy Fuseki read-write operations
+     * @deprecated Only used by Fuseki integrations; retained until the next major release.
+     */
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Set<Operation> getReadWriteOperations() {
+        return Set.of();
+    }
 
     /**
      * Creates a graph authorizer whose dataset selection uses request identity and dataset-specific attributes.

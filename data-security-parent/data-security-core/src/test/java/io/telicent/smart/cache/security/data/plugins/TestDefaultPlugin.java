@@ -59,11 +59,16 @@ public class TestDefaultPlugin {
     }
 
     @Test
+    @SuppressWarnings("removal")
     public void givenDefaultPlugin_whenInteracting_thenDefaultMethodsInvoked() {
         // Given
         final DataSecurityPlugin defaultPlugin = new DefaultPlugin();
 
         // When and Then
+        Assert.assertTrue(defaultPlugin.prepareLabelsModule().isEmpty());
+        Assert.assertTrue(defaultPlugin.getReadOperations().isEmpty());
+        Assert.assertTrue(defaultPlugin.getReadWriteOperations().isEmpty());
+        Assert.assertTrue(FailSafeAuthorizer.INSTANCE.decideDataset(null, null).isEmpty());
         Assert.assertFalse(defaultPlugin.areLabelsStringSafe());
         Assert.assertEquals(defaultPlugin.prepareLabelledDataset(null), Optional.empty());
         Assert.assertEquals(defaultPlugin.labelsGraphName(), Optional.empty());
