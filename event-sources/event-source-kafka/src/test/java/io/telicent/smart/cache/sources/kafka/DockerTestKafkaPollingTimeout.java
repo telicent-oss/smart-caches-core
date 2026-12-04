@@ -305,7 +305,7 @@ public class DockerTestKafkaPollingTimeout {
         }
     }
 
-    @Test(retryAnalyzer = FlakyKafkaTest.class)
+    @Test
     public void givenKafkaSource_whenDecreasingDelayBetweenPollAndCommit_thenRereadsEventUntilDelayShortEnough_andLoggingAsExpected() throws
             InterruptedException {
         // Given
@@ -316,7 +316,18 @@ public class DockerTestKafkaPollingTimeout {
             Event<Integer, String> event = source.poll(POLL_TIMEOUT);
             verifyTestEvent(event);
             for (long delay = 7500; delay > 0; delay -= 2500) {
+                long previousTimeouts = pollTimeoutWarnings();
                 Thread.sleep(delay + 50);
+                if (delay >= 5000) {
+                    // Crossing max.poll.interval.ms does not synchronously remove the consumer from its group.
+                    // Wait for the heartbeat thread to process this timeout before attempting the commit.
+                    long deadline = System.nanoTime() + REJOIN_POLL_TIMEOUT.toNanos();
+                    while (pollTimeoutWarnings() <= previousTimeouts && System.nanoTime() < deadline) {
+                        Thread.sleep(25);
+                    }
+                    Assert.assertTrue(pollTimeoutWarnings() > previousTimeouts,
+                                      "Kafka did not process the poll timeout before the commit");
+                }
                 source.processed(List.of(event));
 
                 // Then
@@ -343,6 +354,14 @@ public class DockerTestKafkaPollingTimeout {
         } finally {
             source.close();
         }
+    }
+
+    private long pollTimeoutWarnings() {
+        return consumerCoordinatorLogger.getAllLoggingEvents().stream()
+                                        .filter(event -> event.getLevel() == Level.WARN)
+                                        .filter(event -> event.getFormattedMessage()
+                                                              .contains("consumer poll timeout has expired"))
+                                        .count();
     }
 
     @Test
