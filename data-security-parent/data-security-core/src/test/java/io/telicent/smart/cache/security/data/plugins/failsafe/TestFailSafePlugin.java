@@ -23,7 +23,6 @@ import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
 import io.telicent.smart.caches.configuration.auth.UserInfo;
 import org.apache.commons.lang3.RandomUtils;
-import org.apache.jena.fuseki.servlets.HttpAction;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.testng.Assert;
@@ -152,11 +151,10 @@ public class TestFailSafePlugin extends AbstractDataSecurityPluginTests {
     }
 
     @Test
-    public void givenFailSafeAuthorizer_whenDecidingDataset_thenReturnsNull() {
-        HttpAction action = mock(HttpAction.class);
+    public void givenFailSafeAuthorizer_whenDecidingDataset_thenDeniesAccess() {
         DatasetGraph dsg = DatasetGraphFactory.createTxnMem();
 
-        Optional<DatasetGraph> result = FailSafeAuthorizer.INSTANCE.decideDataset(action, dsg);
+        Optional<DatasetGraph> result = FailSafeAuthorizer.INSTANCE.decideDatasetForRequest(null, dsg);
 
         Assert.assertTrue(result.isEmpty(), "FailSafeAuthorizer must deny all dataset access by returning empty");
     }
@@ -169,5 +167,12 @@ public class TestFailSafePlugin extends AbstractDataSecurityPluginTests {
     @Test
     public void givenFailSafeAuthorizer_isSingleton() {
         Assert.assertSame(FailSafeAuthorizer.INSTANCE, FailSafeAuthorizer.INSTANCE);
+    }
+    @Test
+    public void transportIndependentGraphSelectionDeniesAccessByDefault() {
+        DatasetGraph dataset = DatasetGraphFactory.createTxnMem();
+        try (var authorizer = FailSafePlugin.INSTANCE.prepareGraphAuthorizer(null)) {
+            Assert.assertTrue(authorizer.decideDatasetForRequest(null, dataset).isEmpty());
+        } finally { dataset.close(); }
     }
 }

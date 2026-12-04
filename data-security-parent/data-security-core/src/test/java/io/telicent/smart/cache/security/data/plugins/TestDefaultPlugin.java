@@ -16,6 +16,7 @@
 package io.telicent.smart.cache.security.data.plugins;
 
 import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
+import io.telicent.smart.cache.security.data.plugins.failsafe.FailSafeAuthorizer;
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsApplicator;
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsParser;
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsValidator;
@@ -25,7 +26,6 @@ import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.util.Optional;
-import java.util.Set;
 
 public class TestDefaultPlugin {
 
@@ -48,7 +48,7 @@ public class TestDefaultPlugin {
 
         @Override
         public DataAccessAuthorizer prepareAuthorizer(RequestContext context) {
-            return null;
+            return FailSafeAuthorizer.INSTANCE;
         }
 
         @Override
@@ -65,12 +65,10 @@ public class TestDefaultPlugin {
 
         // When and Then
         Assert.assertFalse(defaultPlugin.areLabelsStringSafe());
-        Assert.assertEquals(defaultPlugin.prepareLabelsModule(), Optional.empty());
         Assert.assertEquals(defaultPlugin.prepareLabelledDataset(null), Optional.empty());
         Assert.assertEquals(defaultPlugin.labelsGraphName(), Optional.empty());
         Assert.assertNotNull(defaultPlugin.prepareLabelToNode());
         Assert.assertEquals(defaultPlugin.prepareDistributionLifecycleFilters(), Optional.empty());
-        Assert.assertEquals(defaultPlugin.getReadOperations(), Set.of());
-        Assert.assertEquals(defaultPlugin.getReadWriteOperations(), Set.of());
+        Assert.assertSame(defaultPlugin.prepareGraphAuthorizer(null), FailSafeAuthorizer.INSTANCE);
     }
 }
