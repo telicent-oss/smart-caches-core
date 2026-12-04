@@ -15,14 +15,12 @@
  */
 package io.telicent.smart.cache.server.jaxrs.applications;
 
-import org.glassfish.grizzly.GrizzlyFuture;
 import org.glassfish.grizzly.http.server.HttpServer;
 import org.glassfish.grizzly.servlet.WebappContext;
 
 import java.io.IOException;
 import java.net.URI;
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -36,6 +34,7 @@ public class Server implements AutoCloseable {
     private final HttpServer server;
     private final WebappContext webapp;
     private final URI baseUri;
+    private volatile int boundPort;
     private final URI localhostUri;
 
     private final String displayName;
@@ -52,6 +51,7 @@ public class Server implements AutoCloseable {
         this.server = server;
         this.webapp = webapp;
         this.baseUri = baseUri;
+        this.boundPort = baseUri.getPort();
         this.displayName = displayName;
 
         if (Objects.equals(this.baseUri.getHost(), ServerBuilder.DEFAULT_HOSTNAME)) {
@@ -59,6 +59,11 @@ public class Server implements AutoCloseable {
         } else {
             this.localhostUri = null;
         }
+    }
+
+    /** Servlet context shared by the JAX-RS application and explicitly mounted servlets. */
+    public jakarta.servlet.ServletContext getServletContext() {
+        return this.webapp;
     }
 
     /**
@@ -81,6 +86,7 @@ public class Server implements AutoCloseable {
             throw new IllegalStateException("Server already running");
         }
         server.start();
+        this.boundPort = this.server.getListeners().iterator().next().getPort();
         this.webapp.deploy(server);
     }
 
@@ -107,15 +113,10 @@ public class Server implements AutoCloseable {
             // https://github.com/eclipse-ee4j/grizzly/issues/2158
             throw new IllegalStateException("Server not running");
         }
-        this.webapp.undeploy();
-        GrizzlyFuture<?> future = this.server.shutdown(gracePeriod, unit);
         try {
-            future.get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while stopping the server");
-        } catch (ExecutionException e) {
-            throw new IOException("Failed to stop the server", e);
+            GracefulServerShutdown.stop(this.server, gracePeriod, unit);
+        } finally {
+            this.webapp.undeploy();
         }
     }
 
@@ -150,7 +151,7 @@ public class Server implements AutoCloseable {
      * @return Port number
      */
     public int getPort() {
-        return this.baseUri.getPort();
+        return this.boundPort;
     }
 
     /**
@@ -159,7 +160,8 @@ public class Server implements AutoCloseable {
      * @return Base URI
      */
     public String getBaseUri() {
-        String base = this.localhostUri != null ? this.localhostUri.toString() : this.baseUri.toString();
+        String host = this.localhostUri != null ? this.localhostUri.getHost() : this.baseUri.getHost();
+        String base = "http://" + host + ":" + getPort();
         return base + this.webapp.getContextPath();
     }
 
