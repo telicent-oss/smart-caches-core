@@ -28,7 +28,12 @@ import jakarta.servlet.ServletContextListener;
 import jakarta.ws.rs.core.Application;
 import org.apache.commons.lang3.StringUtils;
 import org.glassfish.grizzly.http.HttpServerFilter;
+import org.glassfish.grizzly.http.server.HttpHandler;
+import org.glassfish.grizzly.http.server.HttpHandlerRegistration;
 import org.glassfish.grizzly.http.server.HttpServer;
+import org.glassfish.grizzly.http.server.Request;
+import org.glassfish.grizzly.http.server.RequestExecutorProvider;
+import org.glassfish.grizzly.strategies.SameThreadIOStrategy;
 import org.glassfish.grizzly.http.util.MimeHeaders;
 import org.glassfish.grizzly.nio.transport.TCPNIOTransport;
 import org.glassfish.grizzly.nio.transport.TCPNIOTransportBuilder;
@@ -72,6 +77,127 @@ import static org.apache.commons.lang3.Strings.CS;
 // java:S1133 - deprecations are tracked by the deprecation schedule, not the issue list
 @SuppressWarnings({ "java:S1845", "java:S1133" })
 public class ServerBuilder {
+
+    private final Map<String, jakarta.servlet.http.HttpServlet> additionalServlets = new LinkedHashMap<>();
+    private final Map<String, HttpHandler> probeHandlers = new LinkedHashMap<>();
+    private final List<Map.Entry<String, jakarta.servlet.Filter>> additionalFilters = new ArrayList<>();
+
+    /**
+     * Mounts an existing servlet alongside the JAX-RS application.
+     * <p>
+     * <strong>Security:</strong> only servlet filters registered with {@link #withFilter(String, jakarta.servlet.Filter)}
+     * whose path covers the servlet apply to it. The JAX-RS application's own filters - including the authentication
+     * and authorization configured for it, and {@link #withAuthExclusion(String)} - are JAX-RS providers and never see
+     * requests to a mounted servlet. An application mounting servlets must register its own servlet filters for
+     * authentication and authorization.
+     * </p>
+     *
+     * @param path    Servlet path mapping, e.g. {@code /data/*}
+     * @param servlet Servlet
+     * @return Builder
+     */
+    public ServerBuilder withServlet(String path, jakarta.servlet.http.HttpServlet servlet) {
+        if (additionalServlets.putIfAbsent(Objects.requireNonNull(path), Objects.requireNonNull(servlet)) != null) {
+            throw new IllegalArgumentException("Duplicate servlet path: " + path);
+        }
+        return this;
+    }
+
+    /**
+     * Registers a handler for a health probe path that is answered on the network I/O thread rather than the worker
+     * thread pool, so the probe gets an answer even when every worker thread is busy with slow requests.
+     * <p>
+     * Registering any probe handler switches the transport to Grizzly's same-thread I/O strategy: requests are parsed
+     * on the I/O threads, and every other handler, including the JAX-RS application and mounted servlets, is still
+     * dispatched to the worker thread pool as before.
+     * </p>
+     * <p>
+     * The handler <strong>must not block</strong>: no I/O beyond writing a small response, no locks that a worker might
+     * hold for long, no request bodies. A blocked probe handler stalls every connection on its I/O thread. Servlet
+     * filters (authentication, CORS, request IDs) do not apply to it, so it must be safe to serve without
+     * authentication. The path is an exact path, for example {@code /$/ready}, and must not also be mapped to a
+     * servlet. A probe path under the {@link #contextPath(String)} is registered in that context, so it takes priority
+     * over the web application's own mappings.
+     * </p>
+     * <p>
+     * Applications built with {@link #withFilter(String, jakarta.servlet.Filter)} should note that filters run after
+     * the CORS filter, which passes preflight ({@code OPTIONS}) requests on down the chain: an authentication filter
+     * must let preflights through.
+     * </p>
+     *
+     * @param path    Exact request path, including the context path
+     * @param handler Non-blocking handler
+     * @return Builder
+     */
+    public ServerBuilder withProbeHandler(String path, HttpHandler handler) {
+        if (!Objects.requireNonNull(path).startsWith("/") || path.contains("*")
+                || (path.length() > 1 && path.endsWith("/"))) {
+            // A trailing slash would not match the exact request path, so the probe would fall through to the worker
+            // pool unnoticed
+            throw new IllegalArgumentException(
+                    "Probe path must be an exact path starting with / and not ending with /: " + path);
+        }
+        if (probeHandlers.putIfAbsent(path, Objects.requireNonNull(handler)) != null) {
+            throw new IllegalArgumentException("Duplicate probe path: " + path);
+        }
+        return this;
+    }
+
+    /**
+     * Where to register a probe handler. Grizzly maps a request to its context first (the longest matching context path)
+     * and only then to a handler within it, so a probe under a non-root web application context must be registered in
+     * that context, or the request would go to the web application on a worker thread.
+     *
+     * @param contextPath Web application context path
+     * @param path        Exact probe path, including any context path
+     * @return Registration
+     */
+    static HttpHandlerRegistration probeRegistration(String contextPath, String path) {
+        if (!ROOT_CONTEXT.equals(contextPath) && path.startsWith(contextPath + "/")) {
+            return HttpHandlerRegistration.builder()
+                                          .contextPath(contextPath)
+                                          .urlPattern(path.substring(contextPath.length()))
+                                          .build();
+        }
+        return HttpHandlerRegistration.builder().contextPath("").urlPattern(path).build();
+    }
+
+    /**
+     * Runs a probe handler on the calling (I/O) thread instead of dispatching it to the worker pool
+     */
+    private static final class IoThreadHandler extends HttpHandler {
+        private static final RequestExecutorProvider SAME_THREAD = new RequestExecutorProvider.SameThreadProvider();
+        private final HttpHandler delegate;
+
+        private IoThreadHandler(HttpHandler delegate) {
+            super(delegate.getName());
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void service(Request request, org.glassfish.grizzly.http.server.Response response) throws Exception {
+            this.delegate.service(request, response);
+        }
+
+        @Override
+        public RequestExecutorProvider getRequestExecutorProvider() {
+            return SAME_THREAD;
+        }
+    }
+
+    /**
+     * Adds a servlet filter, applied in the order added, to requests matching {@code path}. Servlet filters see both the
+     * JAX-RS application's requests and those to servlets mounted with {@link #withServlet(String, jakarta.servlet.http.HttpServlet)},
+     * so this is where authentication for mounted servlets belongs.
+     *
+     * @param path   URL pattern, e.g. {@code /*}
+     * @param filter Filter
+     * @return Builder
+     */
+    public ServerBuilder withFilter(String path, jakarta.servlet.Filter filter) {
+        additionalFilters.add(Map.entry(Objects.requireNonNull(path), Objects.requireNonNull(filter)));
+        return this;
+    }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ServerBuilder.class);
     /**
@@ -161,8 +287,8 @@ public class ServerBuilder {
      * @return Builder
      */
     public ServerBuilder port(int port) {
-        if (port <= 0 || port > 65535) {
-            throw new IllegalArgumentException("Not a valid port in range 1-65535");
+        if (port < 0 || port > 65535) {
+            throw new IllegalArgumentException("Not a valid port in range 0-65535");
         }
         this.port = port;
         return this;
@@ -439,8 +565,10 @@ public class ServerBuilder {
     /**
      * Sets the maximum number of threads that will be configured for the servers thread pool.
      * <p>
-     * Note that the underlying server runtime may use multiple thread pools for different purposes and thus the value
-     * given here is not an absolute maximum, but rather a maximum for each thread pool.
+     * This sizes the worker thread pool, which runs the application's requests. The server also has selector (I/O)
+     * threads, one per available processor but never more than this value; with probe handlers (see
+     * {@link #withProbeHandler(String, HttpHandler)}) those also parse requests and answer probes. So the value given
+     * here is not an absolute maximum, but rather a maximum for each thread pool.
      * </p>
      * <p>
      * Callers should be careful to set this to an appropriate value for their use case, in most cases the default
@@ -459,6 +587,16 @@ public class ServerBuilder {
     }
 
     /**
+     * Number of selector (I/O) threads for a server whose thread pools are limited to {@code maxThreads}
+     *
+     * @param maxThreads Maximum threads per pool
+     * @return One per available processor, but at most {@code maxThreads} (and at least one)
+     */
+    static int selectorThreads(int maxThreads) {
+        return Math.max(1, Math.min(maxThreads, Runtime.getRuntime().availableProcessors()));
+    }
+
+    /**
      * Attempts to build the actual server instance
      *
      * @return Built server
@@ -470,7 +608,7 @@ public class ServerBuilder {
         if (this.applicationClass == null) {
             throw new IllegalStateException("Failed to specify an application class for the server");
         }
-        if (this.port <= 0) {
+        if (this.port < 0) {
             throw new IllegalStateException("Failed to specify a port for the server");
         }
         if (StringUtils.isBlank(this.displayName)) {
@@ -494,6 +632,16 @@ public class ServerBuilder {
         } else {
             LOGGER.warn(
                     "ServerBuilder has explicitly disabled CORS, browsers will not be able to interact with this server as a result!");
+        }
+
+        additionalServlets.forEach((path, servlet) -> {
+            ServletRegistration mounted = context.addServlet("mounted-" + path, servlet);
+            mounted.addMapping(path);
+        });
+        for (int i = 0; i < additionalFilters.size(); i++) {
+            var entry = additionalFilters.get(i);
+            var filter = context.addFilter("mounted-filter-" + i, entry.getValue());
+            filter.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), true, entry.getKey());
         }
 
         // Add our context listeners that initialize the application
@@ -551,17 +699,30 @@ public class ServerBuilder {
                 }
             });
 
-            // Allow for configuring the thread pool
-            if (this.maxThreads != null) {
+            server.getListeners().forEach(listener -> listener.registerAddOn(new Http1OnlyAddOn()));
+
+            // Allow for configuring the thread pools. Workers are sized from maxThreads. The selector (I/O) threads are
+            // one per processor (Grizzly's default) but never more than maxThreads, so a small embedded server, e.g. a
+            // health probe server, stays small: they only move bytes and parse requests, so more than one per processor
+            // would only add idle threads.
+            if (this.maxThreads != null || !this.probeHandlers.isEmpty()) {
                 final TCPNIOTransportBuilder builder = TCPNIOTransportBuilder.newInstance();
-                final ThreadPoolConfig config = ThreadPoolConfig.defaultConfig();
-                config.setCorePoolSize(this.maxThreads).setMaxPoolSize(this.maxThreads).setQueueLimit(-1);
-                final TCPNIOTransport transport = builder.setWorkerThreadPoolConfig(config)
-                                                         .setSelectorThreadPoolConfig(config)
-                                                         .setSelectorRunnersCount(this.maxThreads)
-                                                         .build();
+                if (this.maxThreads != null) {
+                    final ThreadPoolConfig config = ThreadPoolConfig.defaultConfig();
+                    config.setCorePoolSize(this.maxThreads).setMaxPoolSize(this.maxThreads).setQueueLimit(-1);
+                    builder.setWorkerThreadPoolConfig(config);
+                    builder.setSelectorRunnersCount(selectorThreads(this.maxThreads));
+                }
+                if (!this.probeHandlers.isEmpty()) {
+                    // Parse on the I/O threads; handlers are then dispatched to the worker pool by Grizzly's default
+                    // RequestExecutorProvider, except the probe handlers, which answer in place
+                    builder.setIOStrategy(SameThreadIOStrategy.getInstance());
+                }
+                final TCPNIOTransport transport = builder.build();
                 server.getListeners().forEach(l -> l.setTransport(transport));
             }
+            this.probeHandlers.forEach((path, handler) -> server.getServerConfiguration()
+                    .addHttpHandler(new IoThreadHandler(handler), probeRegistration(this.contextPath, path)));
 
             // Set custom error page generator for any errors that don't reach as far as normal JAX-RS request handling
             // and thus bypass our normal error handling and logging
