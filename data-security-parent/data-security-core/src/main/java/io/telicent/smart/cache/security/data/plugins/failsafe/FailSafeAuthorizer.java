@@ -21,10 +21,7 @@ import io.telicent.smart.cache.security.data.labels.SecurityLabels;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.apache.jena.fuseki.servlets.HttpAction;
 import org.apache.jena.sparql.core.DatasetGraph;
-
-import java.util.Optional;
 
 /**
  * An authorizer that denies all access
@@ -53,11 +50,6 @@ public final class FailSafeAuthorizer implements DataAccessAuthorizer {
      */
     @Override
     public boolean isSecureDataset(DatasetGraph action) { return true; }
-
-    @Override
-    public Optional<DatasetGraph> decideDataset(HttpAction action, DatasetGraph datasetGraph) {
-        return Optional.empty();
-    }
 
     @Override
     public void close() {
