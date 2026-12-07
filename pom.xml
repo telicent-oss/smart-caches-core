@@ -113,7 +113,7 @@
         <plugin.cyclonedx>2.9.3</plugin.cyclonedx>
         <plugin.dependency>3.11.0</plugin.dependency>
         <plugin.enforcer>3.7.0</plugin.enforcer>
-        <plugin.exec>3.7.0</plugin.exec>
+        <plugin.exec>3.8.0</plugin.exec>
         <plugin.failsafe>3.6.1</plugin.failsafe>
         <plugin.gpg>3.2.8</plugin.gpg>
         <plugin.help>3.6.0</plugin.help>
