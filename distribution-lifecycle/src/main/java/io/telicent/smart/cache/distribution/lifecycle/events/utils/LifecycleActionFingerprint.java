@@ -116,6 +116,7 @@ public final class LifecycleActionFingerprint {
      * @return Map of field names to values, in canonical order, values may be {@code null}
      * @throws NullPointerException Thrown if the provided action is {@code null}
      */
+    @SuppressWarnings({ "java:S2583", "java:S2589" })
     public static Map<String, String> fields(LifecycleAction action) {
         Objects.requireNonNull(action, "Action cannot be null");
         LifecycleStateTransition state = action.getState();

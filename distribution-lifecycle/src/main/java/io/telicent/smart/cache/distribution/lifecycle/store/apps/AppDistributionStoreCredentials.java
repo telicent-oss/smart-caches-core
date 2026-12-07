@@ -34,6 +34,7 @@ import java.util.Base64;
 
 /** Per-store JDBC credentials; callers must hold the store's ownership lock before loading them. */
 final class AppDistributionStoreCredentials {
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final String password;
     private boolean passwordUpgradeRequired;
 
@@ -51,7 +52,7 @@ final class AppDistributionStoreCredentials {
 
     private static void createPassword(Path destination) throws IOException {
         byte[] random = new byte[32];
-        new SecureRandom().nextBytes(random);
+        RANDOM.nextBytes(random);
         String password = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
         FileAttribute<?>[] permissions = Files.getFileStore(destination.getParent()).supportsFileAttributeView("posix")
                 ? new FileAttribute<?>[] { PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")) }
