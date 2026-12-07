@@ -44,7 +44,7 @@ import java.util.Set;
  */
 // java:S3077 - false positive: the value is an immutable record / a thread-safe Caffeine cache, so volatile is correct
 @SuppressWarnings("java:S3077")
-public class DistributionLifecycleStateFile {
+public class DistributionLifecycleStateFile implements DistributionLifecycleStateView {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DistributionLifecycleStateFile.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
