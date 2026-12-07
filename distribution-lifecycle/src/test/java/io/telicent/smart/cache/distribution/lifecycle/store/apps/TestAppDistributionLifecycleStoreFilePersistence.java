@@ -290,7 +290,7 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
         java.time.Instant updated;
         try (var store = new AppDistributionLifecycleStoreFile("test", file)) {
             Assert.assertNull(store.getApplicationStateLastUpdated(id, "test"));
-            try (var db = DriverManager.getConnection("jdbc:h2:file:" + file.getCanonicalPath() + ".h2", "sa", "");
+            try (var db = DriverManager.getConnection("jdbc:h2:file:" + file.getCanonicalPath() + ".h2", "sa", databasePassword(file));
                  var query = db.createStatement(); var rows = query.executeQuery("SELECT last_updated FROM DLS_ACTIONS")) {
                 Assert.assertTrue(rows.next());
                 Assert.assertNull(rows.getObject(1), "Legacy action time must not be fabricated");
@@ -375,6 +375,75 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
         }
     }
 
+    @Test
+    public void generatesPrivatePerStorePasswordAndRejectsBlankPassword() throws Exception {
+        File file = newDirectory("h2-password").resolve("state").toFile();
+        UUID id = UUID.randomUUID();
+        try (var store = new AppDistributionLifecycleStoreFile("test", file)) { store.add(action(id)); }
+        String password = databasePassword(file);
+        Assert.assertTrue(password.length() >= 43);
+        var failure = Assert.expectThrows(SQLException.class, () -> {
+            try (var ignored = DriverManager.getConnection(databaseUrl(file), "sa", "")) { }
+        });
+        Assert.assertEquals(failure.getSQLState(), "28000");
+        Path credential = Path.of(file + ".h2.password");
+        if (Files.getFileStore(credential).supportsFileAttributeView("posix")) {
+            Assert.assertEquals(Files.getPosixFilePermissions(credential),
+                                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        }
+        try (var reopened = new AppDistributionLifecycleStoreFile("test", file)) { Assert.assertNotNull(reopened.getEvent(id)); }
+        Assert.assertEquals(databasePassword(file), password);
+        File second = file.toPath().resolveSibling("second").toFile();
+        try (var ignored = new AppDistributionLifecycleStoreFile("test", second)) { }
+        Assert.assertNotEquals(databasePassword(second), password);
+    }
+
+    @Test(dataProvider = "initializationMarker")
+    public void upgradesPasswordlessH2WithoutLosingState(boolean retainCredential) throws Exception {
+        File file = newDirectory("h2-password-upgrade").resolve("state").toFile();
+        UUID id = UUID.randomUUID();
+        try (var store = new AppDistributionLifecycleStoreFile("test", file)) {
+            store.add(action(id));
+            store.add("test", Util.ingestStatus("distro", "partition-0", 91L));
+        }
+        String original = databasePassword(file);
+        // Recreate the previous implementation's passwordless database. Keeping the credential
+        // also exercises recovery after a crash between creating the sidecar and setting the password.
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", original); var statement = db.createStatement()) {
+            statement.execute("ALTER USER SA SET PASSWORD ''");
+        }
+        if (!retainCredential) { Files.delete(Path.of(file + ".h2.password")); }
+        try (var reopened = new AppDistributionLifecycleStoreFile("test", file)) {
+            Assert.assertNotNull(reopened.getEvent(id));
+            Assert.assertEquals(reopened.getIngestOffset("test", "distro", "partition-0"), Long.valueOf(91));
+        }
+        if (retainCredential) { Assert.assertEquals(databasePassword(file), original); }
+        var failure = Assert.expectThrows(SQLException.class, () -> {
+            try (var ignored = DriverManager.getConnection(databaseUrl(file), "sa", "")) { }
+        });
+        Assert.assertEquals(failure.getSQLState(), "28000");
+    }
+
+    @Test
+    public void wrongCredentialFailsWithoutResettingProtectedDatabase() throws Exception {
+        File file = newDirectory("h2-wrong-password").resolve("state").toFile();
+        UUID id = UUID.randomUUID();
+        try (var store = new AppDistributionLifecycleStoreFile("test", file)) { store.add(action(id)); }
+        Path credential = Path.of(file + ".h2.password");
+        String original = databasePassword(file);
+        Files.writeString(credential, "wrong-password");
+        Assert.expectThrows(IllegalStateException.class, () -> new AppDistributionLifecycleStoreFile("test", file));
+        Files.writeString(credential, "");
+        Assert.expectThrows(IllegalStateException.class, () -> new AppDistributionLifecycleStoreFile("test", file));
+        Files.writeString(credential, original);
+        try (var reopened = new AppDistributionLifecycleStoreFile("test", file)) { Assert.assertNotNull(reopened.getEvent(id)); }
+    }
+
+    private static String databasePassword(File file) throws IOException {
+        Path password = Path.of(file.getCanonicalPath() + ".h2.password");
+        return Files.exists(password) ? Files.readString(password).trim() : "";
+    }
+
     private static String databaseUrl(File file) throws IOException {
         return "jdbc:h2:file:" + file.getCanonicalPath() + ".h2";
     }
@@ -415,12 +484,12 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
             store.setSourceIdentity("source");
         }
         Map<String, Long> before;
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", ""); var statement = db.createStatement()) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file)); var statement = db.createStatement()) {
             statement.execute("DROP TABLE " + missingTable + " CASCADE");
             before = rowCounts(db);
         }
         Assert.expectThrows(IllegalStateException.class, () -> new AppDistributionLifecycleStoreFile("test", file));
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", "")) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file))) {
             Assert.assertFalse(schemaTables(db).contains(missingTable), "Startup must not recreate the missing table");
             Assert.assertEquals(rowCounts(db), before, "Startup must not change surviving row counts");
         }
@@ -430,14 +499,14 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
     public void unknownVersionIsRejectedBeforeAnyMissingTableIsCreated() throws Exception {
         File file = newDirectory("lifecycle-future-schema").resolve("state").toFile();
         try (var store = new AppDistributionLifecycleStoreFile("test", file)) { store.add(action(UUID.randomUUID())); }
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", ""); var statement = db.createStatement()) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file)); var statement = db.createStatement()) {
             statement.execute("UPDATE DLS_META SET meta_value = '999' WHERE meta_key = 'schemaVersion'");
             statement.execute("DROP TABLE DLS_OFFSETS");
         }
         IllegalStateException error = Assert.expectThrows(IllegalStateException.class,
                 () -> new AppDistributionLifecycleStoreFile("test", file));
         Assert.assertTrue(error.getMessage().contains("Unsupported application state schema version: 999"));
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", ""); var statement = db.createStatement();
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file)); var statement = db.createStatement();
              var rows = statement.executeQuery("SELECT meta_value FROM DLS_META WHERE meta_key = 'schemaVersion'")) {
             Assert.assertTrue(rows.next());
             Assert.assertEquals(rows.getString(1), "999");
@@ -449,11 +518,11 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
     public void missingColumnInOwnedDatabaseFailsWithoutRepairingIt() throws Exception {
         File file = newDirectory("lifecycle-missing-column").resolve("state").toFile();
         try (var store = new AppDistributionLifecycleStoreFile("test", file)) { store.add(action(UUID.randomUUID())); }
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", ""); var statement = db.createStatement()) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file)); var statement = db.createStatement()) {
             statement.execute("ALTER TABLE DLS_OFFSETS DROP COLUMN ingest_offset");
         }
         Assert.expectThrows(IllegalStateException.class, () -> new AppDistributionLifecycleStoreFile("test", file));
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", "");
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file));
              var columns = db.getMetaData().getColumns(null, "PUBLIC", "DLS_OFFSETS", "INGEST_OFFSET")) {
             Assert.assertFalse(columns.next());
         }
@@ -463,11 +532,11 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
     public void initializedEmptyDatabaseWithMissingOwnershipFailsInsteadOfBeingAdopted() throws Exception {
         File file = newDirectory("lifecycle-missing-owner").resolve("state").toFile();
         try (var store = new AppDistributionLifecycleStoreFile("test", file)) { Assert.assertTrue(store.isEmpty()); }
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", ""); var statement = db.createStatement()) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file)); var statement = db.createStatement()) {
             statement.execute("DELETE FROM DLS_META");
         }
         Assert.expectThrows(IllegalStateException.class, () -> new AppDistributionLifecycleStoreFile("test", file));
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", "")) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file))) {
             Assert.assertEquals(rowCounts(db).get("DLS_META"), Long.valueOf(0));
         }
     }
@@ -482,7 +551,7 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
         }
         byte[] original = Files.readAllBytes(file.toPath());
         // Simulate a crash after the first DDL statement but before importing data or ownership.
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", ""); var statement = db.createStatement()) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file)); var statement = db.createStatement()) {
             statement.execute("CREATE TABLE DLS_META (meta_key VARCHAR PRIMARY KEY, meta_value VARCHAR)");
         }
         try (var store = new AppDistributionLifecycleStoreFile("test", file)) {
@@ -490,7 +559,7 @@ public class TestAppDistributionLifecycleStoreFilePersistence {
             Assert.assertEquals(store.getIngestOffset("test", "distro", "partition-0"), Long.valueOf(123));
         }
         Assert.assertEquals(Files.readAllBytes(file.toPath()), original);
-        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", "")) {
+        try (var db = DriverManager.getConnection(databaseUrl(file), "sa", databasePassword(file))) {
             Assert.assertEquals(schemaTables(db).size(), 5);
         }
     }

@@ -115,7 +115,7 @@ public class TestAppDistributionLifecycleStoreFileOps {
         try (var store = new AppDistributionLifecycleStoreFile(APP_ID, relative)) {
             Assert.assertTrue(store.activeEvents().isEmpty());
         } finally {
-            for (String suffix : new String[] { "", ".h2.mv.db", ".h2.app.lock", ".h2.initialised", ".h2.trace.db" }) {
+            for (String suffix : new String[] { "", ".h2.mv.db", ".h2.app.lock", ".h2.initialised", ".h2.trace.db", ".h2.password" }) {
                 Files.deleteIfExists(new File(relative + suffix).toPath());
             }
         }

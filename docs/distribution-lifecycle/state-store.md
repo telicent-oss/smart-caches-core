@@ -35,10 +35,11 @@ open transactions. A failed commit stops the store from serving a potentially st
 ## State location and migration
 
 `DISTRIBUTION_LIFECYCLE_STATE_FILE=/data/state.json` identifies the legacy JSON path. JDBC H2 stores
-its state in `/data/state.json.h2.mv.db`, with `.h2.app.lock` for exclusive process ownership and
-`.h2.initialised` to remember that this location has been initialized. Mount the containing directory
-on persistent local storage and give each process its own location. Keep the initialization marker
-with the database. If the database is subsequently lost, retained JSON is not re-imported: the store
+its state in `/data/state.json.h2.mv.db`, with `.h2.app.lock` for exclusive process ownership,
+`.h2.password` for per-store JDBC credentials, and `.h2.initialised` to remember that this location
+has been initialized. Mount the containing directory on persistent local storage and give each
+process its own location. Keep the credential and initialization marker with the database.
+If the database is subsequently lost, retained JSON is not re-imported: the store
 starts empty so the lifecycle tracker replays the topic from the beginning.
 
 Stop the old JSON writer before migration; do not run old and new versions against the same state location.
@@ -79,6 +80,7 @@ opens its existing `AppDistributionLifecycleStoreFile`.
    /data/state.json.h2.mv.db        live H2 database
    /data/state.json.h2.initialised  initialization marker
    /data/state.json.h2.app.lock     ownership-lock file
+   /data/state.json.h2.password     generated database credential
    ```
 
    Check the application's normal lifecycle readiness after topic catch-up, rather than using file
@@ -93,6 +95,25 @@ topic history; startup will not silently replace missing tables or fall back to 
 The retained JSON stops updating once H2 is in use. Rolling back after new events have been processed
 requires a consistent state/consumer-offset restore or a suitable full replay, rather than merely
 starting the older binary against that JSON. Keep the backup until the upgraded deployment is verified.
+
+### Database credentials
+
+Each store generates a random 256-bit JDBC password and persists it atomically in
+`<state-path>.h2.password`. No new application configuration or explicit H2 dependency is required.
+On POSIX filesystems the new credential file is created readable/writable only by its owner (`0600`).
+On other filesystems, restrict the containing directory's inherited access controls to the application
+identity. Credentials are not logged or placed in the JDBC URL.
+
+Persist and back up the credential file together with the stopped database and initialization marker.
+A lost or incorrect credential cannot reset an already password-protected database; restore its
+matching credential backup. JDBC authentication is not database-file encryption, so protect access to
+both the database and credential files with filesystem permissions.
+
+Existing passwordless H2 stores are upgraded automatically: startup authenticates the old database,
+validates its ownership and schema, then sets the generated password before loading or serving state.
+This narrow compatibility path is the only passwordless connection, with a documented local Sonar
+suppression. New stores always open with a non-empty password. A crash before the password upgrade
+finishes is retryable with the generated credential sidecar left in place.
 
 ### Retiring JSON migration support
 

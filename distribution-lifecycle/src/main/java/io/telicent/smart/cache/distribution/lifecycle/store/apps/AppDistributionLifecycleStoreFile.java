@@ -37,7 +37,6 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -64,13 +63,21 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
     /** Legacy backup JSON extension, retained for recovery compatibility. */
     public static final String BAK_EXTENSION = ".bak";
     private static final String SCHEMA_VERSION = "1";
-    private static final Map<String, String> SCHEMA_COLUMNS = Map.of(
-            "DLS_META", "meta_key, meta_value",
-            "DLS_ACTIONS", "sequence_id, event_id, action_json, last_updated",
-            "DLS_DISTRIBUTIONS", "distribution_id, lifecycle_state",
-            "DLS_ACKS", "event_id, app_state, last_updated",
-            "DLS_OFFSETS", "distribution_id, partition_id, ingest_offset");
-    private static final String[] DATA_TABLES = { "DLS_ACKS", "DLS_OFFSETS", "DLS_ACTIONS", "DLS_DISTRIBUTIONS" };
+    private static final Map<String, String> SCHEMA_QUERIES = Map.of(
+            "DLS_META", "SELECT meta_key, meta_value FROM DLS_META WHERE 1 = 0",
+            "DLS_ACTIONS", "SELECT sequence_id, event_id, action_json, last_updated FROM DLS_ACTIONS WHERE 1 = 0",
+            "DLS_DISTRIBUTIONS", "SELECT distribution_id, lifecycle_state FROM DLS_DISTRIBUTIONS WHERE 1 = 0",
+            "DLS_ACKS", "SELECT event_id, app_state, last_updated FROM DLS_ACKS WHERE 1 = 0",
+            "DLS_OFFSETS", "SELECT distribution_id, partition_id, ingest_offset FROM DLS_OFFSETS WHERE 1 = 0");
+    private static final Map<String, String> COUNT_QUERIES = Map.of(
+            "DLS_META", "SELECT COUNT(*) FROM DLS_META",
+            "DLS_ACTIONS", "SELECT COUNT(*) FROM DLS_ACTIONS",
+            "DLS_DISTRIBUTIONS", "SELECT COUNT(*) FROM DLS_DISTRIBUTIONS",
+            "DLS_ACKS", "SELECT COUNT(*) FROM DLS_ACKS",
+            "DLS_OFFSETS", "SELECT COUNT(*) FROM DLS_OFFSETS");
+    private static final String[] CLEAR_STATEMENTS = {
+            "DELETE FROM DLS_ACKS", "DELETE FROM DLS_OFFSETS", "DELETE FROM DLS_ACTIONS", "DELETE FROM DLS_DISTRIBUTIONS"
+    };
     private final Connection connection;
     private final FileChannel lockChannel;
     private final FileLock ownershipLock;
@@ -95,11 +102,13 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
             lock = acquireLock(channel, canonical);
             File initialised = new File(canonical + ".h2.initialised");
             boolean existingDatabase = new File(canonical + ".h2.mv.db").exists();
-            opened = DriverManager.getConnection("jdbc:h2:file:" + canonical + ".h2;WRITE_DELAY=0", "sa", "");
+            AppDistributionStoreCredentials credentials = AppDistributionStoreCredentials.load(canonical);
+            opened = credentials.open(canonical);
             this.connection = opened;
             this.lockChannel = channel;
             this.ownershipLock = lock;
             prepareSchema(existingDatabase && initialised.exists());
+            credentials.protect(opened);
             opened.setAutoCommit(false);
             initialise(canonical, !initialised.exists());
             markInitialised(initialised);
@@ -177,7 +186,7 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
             while (existing.next()) {
                 String table = existing.getString("TABLE_NAME");
                 String type = existing.getString("TABLE_TYPE");
-                if (!SCHEMA_COLUMNS.containsKey(table) || !("BASE TABLE".equals(type) || "TABLE".equals(type))) {
+                if (!SCHEMA_QUERIES.containsKey(table) || !("BASE TABLE".equals(type) || "TABLE".equals(type))) {
                     throw new IllegalStateException("State database contains an unsupported table: " + table);
                 }
                 tables.add(table);
@@ -188,7 +197,7 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
     }
 
     private void validateCompleteSchema(Set<String> tables) throws SQLException {
-        Set<String> missing = new java.util.TreeSet<>(SCHEMA_COLUMNS.keySet());
+        Set<String> missing = new java.util.TreeSet<>(SCHEMA_QUERIES.keySet());
         missing.removeAll(tables);
         if (!missing.isEmpty()) {
             throw new IllegalStateException("State database schema is incomplete; missing tables " + missing);
@@ -199,7 +208,7 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
     private void validateEmptySchema(Set<String> tables) throws SQLException {
         for (String table : tables) {
             validateColumns(table);
-            try (var statement = this.connection.createStatement(); var rows = statement.executeQuery("SELECT COUNT(*) FROM " + table)) {
+            try (var statement = this.connection.createStatement(); var rows = statement.executeQuery(COUNT_QUERIES.get(table))) {
                 rows.next();
                 if (rows.getLong(1) != 0) {
                     throw new IllegalStateException("Refusing to adopt an unowned non-empty database");
@@ -209,7 +218,7 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
     }
 
     private void validateColumns(String table) throws SQLException {
-        try (var statement = this.connection.prepareStatement("SELECT " + SCHEMA_COLUMNS.get(table) + " FROM " + table + " WHERE 1 = 0")) {
+        try (var statement = this.connection.prepareStatement(SCHEMA_QUERIES.get(table))) {
             statement.executeQuery().close();
         }
     }
@@ -246,7 +255,7 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
                 validateOwnership(owner, metadata("schemaVersion"));
                 return;
             }
-            validateEmptySchema(SCHEMA_COLUMNS.keySet());
+            validateEmptySchema(SCHEMA_QUERIES.keySet());
             // Temporary compatibility hook: remove this block and the migration class when JSON upgrades end.
             if (allowImport) {
                 LegacyAppDistributionStateMigration.importIfPresent(db, this.application, legacyFile);
@@ -538,7 +547,7 @@ public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLi
     public synchronized void clear() {
         ensureNotClosed();
         persist(db -> {
-            for (String table : DATA_TABLES) { execute(db, "DELETE FROM " + table); }
+            for (String sql : CLEAR_STATEMENTS) { execute(db, sql); }
             execute(db, "DELETE FROM DLS_META WHERE meta_key NOT IN ('application', 'schemaVersion')");
         });
         super.clear();
