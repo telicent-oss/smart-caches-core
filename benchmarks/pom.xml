@@ -33,6 +33,31 @@
             <version>${project.version}</version>
         </dependency>
 
+        <dependency>
+            <groupId>io.telicent.smart-caches</groupId>
+            <artifactId>distribution-lifecycle</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Reuse the old JSON store fixture without adding it to a production artifact. -->
+        <dependency>
+            <groupId>io.telicent.smart-caches</groupId>
+            <artifactId>distribution-lifecycle</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+        </dependency>
+        <!-- Runtime requirements of the legacy fixture and the manual benchmark runner. -->
+        <dependency>
+            <groupId>commons-io</groupId>
+            <artifactId>commons-io</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-nop</artifactId>
+            <version>${dependency.slf4j}</version>
+            <scope>runtime</scope>
+        </dependency>
+
         <!-- JMH -->
         <dependency>
             <groupId>org.openjdk.jmh</groupId>

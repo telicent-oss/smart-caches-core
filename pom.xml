@@ -137,6 +137,7 @@
         <dependency.commons-io>2.22.0</dependency.commons-io>
         <dependency.commons-lang>3.22.0</dependency.commons-lang>
         <dependency.grizzly>4.0.2</dependency.grizzly>
+        <dependency.h2>2.5.252</dependency.h2>
         <dependency.jackson>2.23.0</dependency.jackson>
         <dependency.jackson-annotations>2.23</dependency.jackson-annotations>
         <dependency.jackson3>3.3.0</dependency.jackson3>

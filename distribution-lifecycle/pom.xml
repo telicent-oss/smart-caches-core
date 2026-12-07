@@ -19,6 +19,13 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>${dependency.h2}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <dependency>
             <groupId>io.telicent.smart-caches</groupId>
             <artifactId>event-source-kafka</artifactId>
             <version>${project.version}</version>
@@ -216,6 +223,8 @@
                         <configuration>
                             <!-- These add to the parent's ignore lists rather than replacing them -->
                             <ignoredUnusedDeclaredDependencies combine.children="append">
+                                <!-- Loaded by JDBC at runtime. -->
+                                <ignoredUnusedDeclaredDependency>com.h2database:h2</ignoredUnusedDeclaredDependency>
                                 <!-- Needed at runtime by the Kafka test cluster from the event-source-kafka tests jar -->
                                 <ignoredUnusedDeclaredDependency>org.testcontainers:testcontainers</ignoredUnusedDeclaredDependency>
                                 <!-- Only used at runtime, silences logging in the tests -->
