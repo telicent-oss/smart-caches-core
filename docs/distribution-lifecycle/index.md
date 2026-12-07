@@ -156,14 +156,27 @@ computed under different rules can never be mistaken for one another.
 
 ### File-backed State Store
 
-Most applications only need to care about the states of distributions, and its own state with regards to processing the
-lifecycle events.  Therefore we provide the `AppDistributionLifecycleStoreFile` state store implementation for this, it
-is backed by a single state file on disk and it ignores any acknowledgement event that does not pertain to itself.
+`AppDistributionLifecycleStoreFile` is the standard application-scoped store. Its existing API now uses
+embedded JDBC H2, commits every changed mutation before updating its in-memory state, and ignores
+acknowledgements from other applications. Lifecycle reads used during ingestion remain in memory.
 
 ```java
-AppDistributionLifecycleStoreFile store 
-  = new AppDistributionLifecycleStoreFile("your-app-id", stateFile);
+AppDistributionLifecycleStoreFile store = AppDistributionLifecycleStoreFile.builder()
+        .app("your-app-id").stateFile(stateFile).build();
 ```
+
+The existing `DistributionLifecycleConfiguration.createStateStore(application)` factory creates this
+store directly. `DISTRIBUTION_LIFECYCLE_STATE_FILE` remains the configured state location; no backend
+setting or provider module is required. H2 is a runtime dependency of `distribution-lifecycle`.
+
+For `/data/state.json`, the database is `/data/state.json.h2.mv.db`, with `.h2.app.lock` for exclusive
+ownership and `.h2.initialised` to prevent re-importing stale JSON after database loss. Persist the
+containing directory and use a separate location per process. Legacy JSON and recovery files are
+imported in one transaction on first open. The JSON is then retained without further updates.
+
+See [state store details](state-store.md) for migration, recovery, timestamp provenance, benchmark
+results and the separate retention follow-up. Graph's tracker-backed query filters use the live store;
+its externally maintained JSON mode remains available when the tracker is disabled.
 
 ## Lifecycle Tracker
 
