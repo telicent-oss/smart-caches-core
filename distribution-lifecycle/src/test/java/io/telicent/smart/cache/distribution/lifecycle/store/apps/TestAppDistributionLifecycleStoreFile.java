@@ -20,13 +20,16 @@ import io.telicent.smart.cache.distribution.lifecycle.DistributionLifecycleState
 import io.telicent.smart.cache.distribution.lifecycle.Util;
 import io.telicent.smart.cache.distribution.lifecycle.events.LifecycleAcknowledgement;
 import io.telicent.smart.cache.distribution.lifecycle.events.LifecycleAction;
+import org.apache.commons.io.FileUtils;
 import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,12 +38,19 @@ import java.util.UUID;
 public class TestAppDistributionLifecycleStoreFile {
 
     public static final String APP_ID = "test";
+    private Path directory;
     private File stateFile;
 
     @BeforeMethod
     public void setup() throws IOException {
-        this.stateFile = Files.createTempFile("app-distro-state", ".json").toFile();
-        Assert.assertTrue(this.stateFile.delete());
+        // A private directory per test: H2 scans the database's directory on every open and close
+        this.directory = Files.createTempDirectory("app-distro-state");
+        this.stateFile = this.directory.resolve("state.json").toFile();
+    }
+
+    @AfterMethod
+    public void cleanup() {
+        FileUtils.deleteQuietly(this.directory.toFile());
     }
 
     @Test(expectedExceptions = IllegalArgumentException.class)
@@ -53,7 +63,7 @@ public class TestAppDistributionLifecycleStoreFile {
     @Test(expectedExceptions = IllegalStateException.class)
     public void givenBadStateFile_whenOpeningStore_thenIllegalState() throws IOException {
         // Given
-        File emptyFile = Files.createTempFile("empty", ".json").toFile();
+        File emptyFile = Files.createFile(this.directory.resolve("empty.json")).toFile();
 
         // When and Then
         try (AppDistributionLifecycleStoreFile store = new AppDistributionLifecycleStoreFile(APP_ID, emptyFile)) {
@@ -64,7 +74,7 @@ public class TestAppDistributionLifecycleStoreFile {
     @Test(expectedExceptions = IllegalArgumentException.class)
     public void givenStateDirectory_whenOpeningStore_thenIllegalArgument() throws IOException {
         // Given
-        File tempDir = Files.createTempDirectory("state").toFile();
+        File tempDir = Files.createDirectory(this.directory.resolve("state")).toFile();
 
         // When and Then
         try (AppDistributionLifecycleStoreFile store = new AppDistributionLifecycleStoreFile(APP_ID, tempDir)) {
@@ -75,8 +85,7 @@ public class TestAppDistributionLifecycleStoreFile {
     @Test
     public void givenNonExistentPath_whenOpeningStore_thenCreated() throws IOException {
         // Given
-        File tempDir = Files.createTempDirectory("state").toFile();
-        tempDir.delete();
+        File tempDir = this.directory.resolve("missing").toFile();
         Assert.assertFalse(tempDir.exists());
         File tempFile = new File(tempDir, "state.json");
 
@@ -197,7 +206,7 @@ public class TestAppDistributionLifecycleStoreFile {
     }
 
     @Test
-    public void givenEmptyStore_whenClosing_thenStateFileWritten() {
+    public void givenEmptyStore_whenClosing_thenDatabaseWritten() {
         // Given
         try (AppDistributionLifecycleStoreFile store = new AppDistributionLifecycleStoreFile(APP_ID, this.stateFile)) {
             // When
@@ -205,7 +214,7 @@ public class TestAppDistributionLifecycleStoreFile {
         }
 
         // Then
-        Assert.assertNotEquals(this.stateFile.length(), 0L);
+        Assert.assertNotEquals(new File(this.stateFile + ".h2.mv.db").length(), 0L);
     }
 
     @Test

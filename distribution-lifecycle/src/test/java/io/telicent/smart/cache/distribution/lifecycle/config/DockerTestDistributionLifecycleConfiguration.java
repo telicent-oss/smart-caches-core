@@ -238,8 +238,9 @@ public class DockerTestDistributionLifecycleConfiguration {
         populateAndCommit(kafkaConfig);
 
         // When - the state store is wiped but the consumer offsets, which point at the end of the topic, are not
-        this.stateFile.delete();
-        Assert.assertFalse(this.stateFile.exists(), "Failed to wipe the state store");
+        File databaseFile = new File(this.stateFile + ".h2.mv.db");
+        Assert.assertTrue(databaseFile.delete(), "Failed to wipe the state database");
+        Assert.assertFalse(databaseFile.exists(), "State database should be absent after wiping");
 
         // Then - the restarted application must re-read the previous lifecycle events and rebuild its state store
         CountingListener counter = new CountingListener();

@@ -17,21 +17,30 @@ package io.telicent.smart.cache.distribution.lifecycle.store.apps;
 
 import io.telicent.smart.cache.distribution.lifecycle.store.AbstractDistributionLifecycleStoreTests;
 import io.telicent.smart.cache.distribution.lifecycle.store.DistributionLifecycleStateStore;
-import org.testng.Assert;
+import org.apache.commons.io.FileUtils;
+import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 public class TestAppDistributionLifecycleStoreFileContract extends AbstractDistributionLifecycleStoreTests {
 
+    private Path directory;
     private File stateFile;
 
     @BeforeMethod
     public void setup() throws IOException {
-        this.stateFile = Files.createTempFile("app-distro-state", ".json").toFile();
-        Assert.assertTrue(this.stateFile.delete());
+        // A private directory per test: H2 scans the database's directory on every open and close
+        this.directory = Files.createTempDirectory("app-distro-state");
+        this.stateFile = this.directory.resolve("state.json").toFile();
+    }
+
+    @AfterMethod
+    public void cleanup() {
+        FileUtils.deleteQuietly(this.directory.toFile());
     }
 
     @Override
@@ -46,6 +55,11 @@ public class TestAppDistributionLifecycleStoreFileContract extends AbstractDistr
 
     @Override
     public boolean isApplicationScoped() {
+        return true;
+    }
+
+    @Override
+    public boolean tracksLastAppStateUpdated() {
         return true;
     }
 }

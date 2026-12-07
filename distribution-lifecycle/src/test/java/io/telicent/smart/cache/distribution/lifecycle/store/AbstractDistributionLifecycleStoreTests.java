@@ -1094,7 +1094,7 @@ public abstract class AbstractDistributionLifecycleStoreTests {
 
     @Test
     public void givenTwoInstanceOfImmediatelyPersistentStore_whenAcknowledgingActionsInParallel_thenStateConsistent() {
-        requirePersistentStore();
+        requirePersistentShareableStore();
 
         // Given
         LifecycleAction action =
