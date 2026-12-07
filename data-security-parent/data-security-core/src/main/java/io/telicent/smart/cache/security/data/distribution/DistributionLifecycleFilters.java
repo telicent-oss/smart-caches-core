@@ -32,4 +32,14 @@ public interface DistributionLifecycleFilters {
      */
     boolean installIfConfigured(DatasetGraph dataset, String applicationId, String stateFile);
 
+    /**
+     * Installs filters backed by a live application store rather than an external JSON file.
+     * @param dataset Dataset graph
+     * @param state Lifecycle state view
+     * @return Whether filters were installed
+     */
+    default boolean installIfConfigured(DatasetGraph dataset, DistributionLifecycleStateView state) {
+        throw new UnsupportedOperationException("Data security plugin does not support live lifecycle state views");
+    }
+
 }
