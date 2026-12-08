@@ -1,6 +1,6 @@
 # Change Log
 
-## 1.12.3
+## Unreleased
 - Data Security API: added server-independent graph authorization methods. Existing Fuseki hooks remain supported but
   are deprecated for removal in the next major release; supporting Fuseki dependencies are retained for compatibility.
   Follow-up: remove those hooks and dependencies in that major release after consumers migrate.
