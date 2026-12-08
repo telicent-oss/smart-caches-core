@@ -1,12 +1,11 @@
 # Change Log
 
-## Unreleased
+
+## 1.12.2 (Unreleased)
+
 - Data Security API: added server-independent graph authorization methods. Existing Fuseki hooks remain supported but
   are deprecated for removal in the next major release; supporting Fuseki dependencies are retained for compatibility.
   Follow-up: remove those hooks and dependencies in that major release after consumers migrate.
-
-## 1.12.2
-
 - Event Source improvements:
     - `KafkaEventSource.remaining()` now asks the broker for the topic end offsets once after each poll of the
       consumer, rather than for every event delivered, and the event buffer is counted in constant time.  This cuts
