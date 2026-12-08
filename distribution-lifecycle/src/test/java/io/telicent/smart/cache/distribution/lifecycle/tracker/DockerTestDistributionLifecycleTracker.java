@@ -379,9 +379,13 @@ public class DockerTestDistributionLifecycleTracker {
 
                     // And
                     EventSource<LazyUUID, LazyEnvelope> dlqSource = createSource(DLQ_TOPIC);
-                    Event<LazyUUID, LazyEnvelope> bad = dlqSource.poll(Duration.ofSeconds(5));
-                    Assert.assertNotNull(bad);
-                    Assert.assertEquals(bad.value().getValue().getBodyAs(LifecycleAction.class).getEventId(), badEvent);
+                    try {
+                        Event<LazyUUID, LazyEnvelope> bad = dlqSource.poll(Duration.ofSeconds(5));
+                        Assert.assertNotNull(bad);
+                        Assert.assertEquals(bad.value().getValue().getBodyAs(LifecycleAction.class).getEventId(), badEvent);
+                    } finally {
+                        dlqSource.close();
+                    }
                 }
             }
         }
@@ -406,9 +410,13 @@ public class DockerTestDistributionLifecycleTracker {
                     Assert.assertTrue(tracker.isRunning());
 
                     EventSource<LazyUUID, LazyEnvelope> dlqSource = createSource(DLQ_TOPIC);
-                    Event<LazyUUID, LazyEnvelope> deadLetter = dlqSource.poll(Duration.ofSeconds(5));
-                    Assert.assertNotNull(deadLetter);
-                    Assert.assertEquals(deadLetter.key().getValue(), malformed);
+                    try {
+                        Event<LazyUUID, LazyEnvelope> deadLetter = dlqSource.poll(Duration.ofSeconds(5));
+                        Assert.assertNotNull(deadLetter);
+                        Assert.assertEquals(deadLetter.key().getValue(), malformed);
+                    } finally {
+                        dlqSource.close();
+                    }
                 }
             }
         }
@@ -437,13 +445,17 @@ public class DockerTestDistributionLifecycleTracker {
 
                     // And - the malformed key is written to the DLQ verbatim
                     final EventSource<LazyUUID, LazyEnvelope> dlqSource = createSource(DLQ_TOPIC);
-                    final Event<LazyUUID, LazyEnvelope> deadLetter = dlqSource.poll(Duration.ofSeconds(5));
-                    Assert.assertNotNull(deadLetter);
-                    Assert.assertTrue(deadLetter.key().hasRawData());
-                    Assert.assertEquals(deadLetter.key().getRawData(), badKey);
-                    Assert.assertThrows(LazyPayloadException.class, () -> deadLetter.key().getValue());
-                    Assert.assertEquals(deadLetter.value().getValue().getBodyAs(LifecycleAction.class)
-                                                  .getDistributionId(), "malformed-key");
+                    try {
+                        final Event<LazyUUID, LazyEnvelope> deadLetter = dlqSource.poll(Duration.ofSeconds(5));
+                        Assert.assertNotNull(deadLetter);
+                        Assert.assertTrue(deadLetter.key().hasRawData());
+                        Assert.assertEquals(deadLetter.key().getRawData(), badKey);
+                        Assert.assertThrows(LazyPayloadException.class, () -> deadLetter.key().getValue());
+                        Assert.assertEquals(deadLetter.value().getValue().getBodyAs(LifecycleAction.class)
+                                                      .getDistributionId(), "malformed-key");
+                    } finally {
+                        dlqSource.close();
+                    }
                 }
             }
         }
