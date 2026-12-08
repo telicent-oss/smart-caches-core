@@ -55,7 +55,7 @@ public class Server implements AutoCloseable {
         this.displayName = displayName;
 
         if (Objects.equals(this.baseUri.getHost(), ServerBuilder.DEFAULT_HOSTNAME)) {
-            this.localhostUri = URI.create(String.format("http://localhost:%d", this.baseUri.getPort()));
+            this.localhostUri = URI.create(String.format("%s://localhost:%d", this.baseUri.getScheme(), this.baseUri.getPort()));
         } else {
             this.localhostUri = null;
         }
@@ -161,7 +161,7 @@ public class Server implements AutoCloseable {
      */
     public String getBaseUri() {
         String host = this.localhostUri != null ? this.localhostUri.getHost() : this.baseUri.getHost();
-        String base = "http://" + host + ":" + getPort();
+        String base = this.baseUri.getScheme() + "://" + host + ":" + getPort();
         return base + this.webapp.getContextPath();
     }
 

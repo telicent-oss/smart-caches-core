@@ -31,6 +31,20 @@ import static org.apache.commons.lang3.Strings.CS;
 
 public class TestServerBuilder {
 
+    @Test
+    public void baseUriPreservesSchemeForExplicitAndWildcardHosts() {
+        for (String scheme : new String[] { "http", "https" }) {
+            for (String host : new String[] { "example.com", ServerBuilder.DEFAULT_HOSTNAME }) {
+                var context = new org.glassfish.grizzly.servlet.WebappContext("Test", "/graph");
+                var uri = java.net.URI.create(scheme + "://" + host + ":8443");
+                try (var server = new Server(new org.glassfish.grizzly.http.server.HttpServer(), uri, context, "Test")) {
+                    String expectedHost = host.equals(ServerBuilder.DEFAULT_HOSTNAME) ? "localhost" : host;
+                    Assert.assertEquals(server.getBaseUri(), scheme + "://" + expectedHost + ":8443/graph");
+                }
+            }
+        }
+    }
+
     private final Client client = ClientBuilder.newClient();
 
     @AfterClass
