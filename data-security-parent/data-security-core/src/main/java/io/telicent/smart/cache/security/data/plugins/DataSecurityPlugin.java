@@ -15,20 +15,21 @@
  */
 package io.telicent.smart.cache.security.data.plugins;
 
+import org.apache.jena.fuseki.main.sys.FusekiModule;
+import org.apache.jena.fuseki.server.Operation;
+import java.util.Set;
+
 import io.telicent.smart.cache.security.data.DataAccessAuthorizer;
 import io.telicent.smart.cache.security.data.distribution.DistributionLifecycleFilters;
 import io.telicent.smart.cache.security.data.labels.*;
 import io.telicent.smart.cache.security.data.plugins.failsafe.FailSafeAuthorizer;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
-import org.apache.jena.fuseki.main.sys.FusekiModule;
-import org.apache.jena.fuseki.server.Operation;
 import org.apache.jena.graph.Node;
 import org.apache.jena.riot.lang.LabelToNode;
 import org.apache.jena.riot.system.SyntaxLabels;
 import org.apache.jena.sparql.core.DatasetGraph;
 
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Interface for data security plugins, primarily this provides access to the various interfaces since a plugin may wish
@@ -95,12 +96,41 @@ public interface DataSecurityPlugin {
     DataAccessAuthorizer prepareAuthorizer(RequestContext context);
 
     /**
-     * Prepares a Fuseki module that integrates security labels processing into the Fuseki server lifecycle
-     *
-     * @return Fuseki module
+     * @return legacy Fuseki labels module
+     * @deprecated Only used by Fuseki integrations; retained until the next major release.
      */
+    @Deprecated(since = "1.12.2", forRemoval = true)
     default Optional<FusekiModule> prepareLabelsModule() {
         return Optional.empty();
+    }
+
+    /**
+     * @return legacy Fuseki read operations
+     * @deprecated Only used by Fuseki integrations; retained until the next major release.
+     */
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Set<Operation> getReadOperations() {
+        return Set.of();
+    }
+
+    /**
+     * @return legacy Fuseki read-write operations
+     * @deprecated Only used by Fuseki integrations; retained until the next major release.
+     */
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Set<Operation> getReadWriteOperations() {
+        return Set.of();
+    }
+
+    /**
+     * Creates a graph authorizer whose dataset selection uses request identity and dataset-specific attributes.
+     * Implementations may override this when graph and document attribute sources differ.
+     *
+     * @param context verified request context
+     * @return request-scoped authorizer
+     */
+    default DataAccessAuthorizer prepareGraphAuthorizer(RequestContext context) {
+        return prepareAuthorizer(context);
     }
 
     /**
@@ -142,24 +172,6 @@ public interface DataSecurityPlugin {
      */
     default Optional<DistributionLifecycleFilters> prepareDistributionLifecycleFilters() {
         return Optional.empty();
-    }
-
-    /**
-     * Gets the set of Fuseki operations that are treated as read-only for the purposes of access control
-     *
-     * @return Read operations
-     */
-    default Set<Operation> getReadOperations() {
-        return Set.of();
-    }
-
-    /**
-     * Gets the set of Fuseki operations that require both read and write access for the purposes of access control
-     *
-     * @return Read-write operations
-     */
-    default Set<Operation> getReadWriteOperations() {
-        return Set.of();
     }
 
     /**
