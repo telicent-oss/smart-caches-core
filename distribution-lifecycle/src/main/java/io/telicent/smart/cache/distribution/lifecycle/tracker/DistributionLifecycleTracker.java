@@ -156,15 +156,21 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
             this.trackerState = TrackerState.RUNNING;
             LOGGER.info("Tracker reached running state, current lag is {} events", eventSource.remaining());
         } finally {
-            if (this.trackerState == TrackerState.FAILED) {
+            // Any exit from the constructor that did not reach RUNNING is a failed startup, including failures that
+            // didn't explicitly mark the tracker as FAILED
+            if (this.trackerState != TrackerState.RUNNING) {
+                this.trackerState = TrackerState.FAILED;
                 // If startup checks failed we clean up the resources we've been passed that might otherwise leak
                 // This also increases the chance that even if the caller ignores the error we've thrown to tell them
                 // we couldn't create a valid tracker that continuing to use the resources, like the state store,
                 // continue to throw errors
                 LOGGER.warn("Failed to startup Distribution Lifecycle Tracker, cleaning up resources...");
+                // Stop the projection first, and wait for its thread to finish, so that it can't keep consuming
+                // events and writing to the state store after we've closed it
+                cancelDriver();
+                cleanup(this.executor);
                 this.listeners.forEach(DistributionLifecycleTracker::cleanup);
                 cleanup(stateStore);
-                cleanup(this.executor);
                 LOGGER.warn("Failed to startup Distribution Lifecycle Tracker, resources cleaned up");
             }
         }
@@ -424,6 +430,19 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
             LOGGER.warn("Interrupted while cleaning up {}", closeable.getClass().getSimpleName());
         } catch (Exception t) {
             LOGGER.warn("Failed to clean up {}:", closeable.getClass().getSimpleName(), t);
+        }
+    }
+
+    /**
+     * Cancels the projector driver, if startup got far enough to create it
+     * <p>
+     * Cancelling, rather than relying solely on shutting down the executor, is required as the driver may not respond
+     * to thread interruption and would otherwise carry on projecting events indefinitely.
+     * </p>
+     */
+    private void cancelDriver() {
+        if (this.driver != null) {
+            this.driver.cancel();
         }
     }
 
