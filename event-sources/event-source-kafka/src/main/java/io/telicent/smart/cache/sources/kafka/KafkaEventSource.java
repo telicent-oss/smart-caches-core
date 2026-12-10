@@ -548,7 +548,19 @@ public class KafkaEventSource<TKey, TValue>
 
         Long actualRemaining = this.kafkaLag;
         if (actualRemaining == null) {
-            List<Long> onTopicRemaining = this.topics.stream().map(this.readPolicy::currentLag).toList();
+            List<Long> onTopicRemaining;
+            try {
+                onTopicRemaining = this.topics.stream().map(this.readPolicy::currentLag).toList();
+            } catch (WakeupException e) {
+                // Another thread called KafkaConsumer.wakeup(), e.g. resetOffsets() deferring a reset to this thread,
+                // meaning to break us out of a poll().  We were asking the broker for the lag instead, so the wakeup
+                // was thrown here.  That isn't an error and mustn't escape: a ProjectorDriver asks for remaining()
+                // on every empty poll and would abort, stopping ingest for good.  Throwing has cleared the wakeup, any
+                // deferred reset is applied on the next poll, so report the last figure we observed for now.
+                LOGGER.debug("[{}] Woken while working out the Kafka lag, reporting the last observed figure",
+                             this.topicNames);
+                return this.lastObservedLag;
+            }
             if (onTopicRemaining.stream().allMatch(Objects::isNull)) {
                 // No topics reported their remaining total so can't report right now
                 return null;
