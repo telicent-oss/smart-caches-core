@@ -1,7 +1,7 @@
 # Change Log
 
 ## 1.12.2
-
+- Bug fix: kafka no longer stops after restore. 
 - Event Source improvements:
     - `KafkaEventSource.remaining()` now asks the broker for the topic end offsets once after each poll of the
       consumer, rather than for every event delivered, and the event buffer is counted in constant time.  This cuts
