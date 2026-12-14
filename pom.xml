@@ -114,7 +114,7 @@
         <plugin.dependency>3.11.0</plugin.dependency>
         <plugin.enforcer>3.7.0</plugin.enforcer>
         <plugin.exec>3.8.0</plugin.exec>
-        <plugin.failsafe>3.6.1</plugin.failsafe>
+        <plugin.failsafe>3.7.0</plugin.failsafe>
         <plugin.gpg>3.2.8</plugin.gpg>
         <plugin.help>3.6.0</plugin.help>
         <plugin.jacoco>0.8.16</plugin.jacoco>
@@ -125,8 +125,8 @@
         <plugin.shade>3.6.2</plugin.shade>
         <plugin.sonar>5.9.0.7382</plugin.sonar>
         <plugin.source>3.4.0</plugin.source>
-        <plugin.surefire>3.6.1</plugin.surefire>
-        <plugin.versions>2.25.3</plugin.versions>
+        <plugin.surefire>3.7.0</plugin.surefire>
+        <plugin.versions>2.26.0</plugin.versions>
 
         <!-- Dependency Versions -->
         <dependency.airline>3.3.0</dependency.airline>
@@ -155,14 +155,14 @@
         <dependency.lz4>1.15.0</dependency.lz4>
         <dependency.mockito>5.25.0</dependency.mockito>
         <dependency.opentelemetry.agent>2.33.1</dependency.opentelemetry.agent>
-        <dependency.opentelemetry.sdk>1.68.0</dependency.opentelemetry.sdk>
+        <dependency.opentelemetry.sdk>1.69.0</dependency.opentelemetry.sdk>
         <dependency.fuseki-kafka>3.4.4</dependency.fuseki-kafka>
         <dependency.snappy>1.1.10.12</dependency.snappy>
         <dependency.resilience4j>2.4.0</dependency.resilience4j>
         <dependency.servlet>6.1.0</dependency.servlet>
         <dependency.slf4j>2.0.20</dependency.slf4j>
         <dependency.slf4j-test>3.0.3</dependency.slf4j-test>
-        <dependency.storage>0.16.1</dependency.storage>
+        <dependency.storage>0.17.0</dependency.storage>
         <dependency.testcontainers>1.21.4</dependency.testcontainers>
         <dependency.testng>7.12.0</dependency.testng>
         <!-- CVE-2026-49268 - Apache Shiro is a transitive dependency of Apache Jena -->
@@ -818,7 +818,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>buildnumber-maven-plugin</artifactId>
-                <version>3.4.0</version>
+                <version>3.4.1</version>
                 <executions>
                     <execution>
                         <phase>generate-resources</phase>
