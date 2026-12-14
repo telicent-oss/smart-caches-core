@@ -18,6 +18,7 @@ package io.telicent.smart.caches.benchmarks;
 import io.telicent.smart.caches.configuration.auth.policy.Policy;
 import io.telicent.smart.caches.configuration.auth.policy.PolicyKind;
 import io.telicent.smart.caches.server.auth.roles.AuthorizationResult;
+import io.telicent.smart.caches.server.auth.roles.AuthorizationStatus;
 import io.telicent.smart.caches.server.auth.roles.TelicentAuthorizationEngine;
 import org.openjdk.jmh.annotations.*;
 
@@ -63,10 +64,12 @@ public class TelicentAuthorizationEngineBenchmark {
     private static final class BenchmarkAuthorizationEngine
             extends TelicentAuthorizationEngine<BenchmarkRequest> {
 
-        private final Policy securePolicy;
+        private final Policy rolesPolicy;
+        private final Policy permissionsPolicy;
 
-        BenchmarkAuthorizationEngine(Policy securePolicy) {
-            this.securePolicy = securePolicy;
+        BenchmarkAuthorizationEngine(Policy rolesPolicy, Policy permissionsPolicy) {
+            this.rolesPolicy = rolesPolicy;
+            this.permissionsPolicy = permissionsPolicy;
         }
 
         @Override
@@ -81,12 +84,12 @@ public class TelicentAuthorizationEngineBenchmark {
 
         @Override
         protected Policy getRolesPolicy(BenchmarkRequest request) {
-            return request.path.startsWith("/secure/") ? securePolicy : null;
+            return request.path.startsWith("/secure/") ? rolesPolicy : null;
         }
 
         @Override
         protected Policy getPermissionsPolicy(BenchmarkRequest request) {
-            return request.path.startsWith("/secure/") ? securePolicy : null;
+            return request.path.startsWith("/secure/") ? permissionsPolicy : null;
         }
 
         @Override
@@ -102,7 +105,7 @@ public class TelicentAuthorizationEngineBenchmark {
 
     private BenchmarkAuthorizationEngine engine;
     private BenchmarkRequest secureRequest;
-    private BenchmarkRequest openRequest;
+    private BenchmarkRequest deniedRequest;
 
     @Setup(Level.Trial)
     public void setUp() {
@@ -114,15 +117,17 @@ public class TelicentAuthorizationEngineBenchmark {
         successPerms.add("secure:read");
         IntStream.range(1, userPermissionsCount).forEach(i -> successPerms.add("other:perm" + i));
 
+        // A successful request cannot satisfy more distinct permissions than it holds.
         int actualPolicyPermCount = Math.min(policyPermissionsCount, userPermissionsCount);
         List<String> policyPerms = successPerms.subList(0, actualPolicyPermCount);
-        Policy securePolicy = new Policy(
+        Policy permissionsPolicy = new Policy(
                 PolicyKind.REQUIRE_ALL,
                 "secure-endpoint-policy",
                 policyPerms.toArray(new String[0])
         );
 
-        this.engine = new BenchmarkAuthorizationEngine(securePolicy);
+        Policy rolesPolicy = new Policy(PolicyKind.REQUIRE_ALL, "roles", new String[] { "ROLE_ADMIN" });
+        this.engine = new BenchmarkAuthorizationEngine(rolesPolicy, permissionsPolicy);
 
         this.secureRequest = new BenchmarkRequest(
                 "/secure/data",
@@ -131,19 +136,26 @@ public class TelicentAuthorizationEngineBenchmark {
                 successPerms
         );
 
-        List<String> deniedRoles = new ArrayList<>();
-        deniedRoles.add("ROLE_USER");
-        IntStream.range(1, userRolesCount).forEach(i -> deniedRoles.add("ROLE_USER_" + i));
-
         List<String> deniedPerms = new ArrayList<>();
         IntStream.range(0, userPermissionsCount).forEach(i -> deniedPerms.add("other:perm" + i));
 
-        this.openRequest = new BenchmarkRequest(
+        this.deniedRequest = new BenchmarkRequest(
                 "/secure/data",
-                false,
-                deniedRoles,
+                true,
+                successRoles,
                 deniedPerms
         );
+
+        // Validate outside the timed methods so fixture mistakes fail the trial rather than measure the wrong path.
+        requireStatus(secureRequest, AuthorizationStatus.ALLOWED);
+        requireStatus(deniedRequest, AuthorizationStatus.DENIED);
+    }
+
+    private void requireStatus(BenchmarkRequest request, AuthorizationStatus expected) {
+        AuthorizationStatus actual = engine.authorize(request).status();
+        if (actual != expected) {
+            throw new IllegalStateException("Expected " + expected + " benchmark fixture but got " + actual);
+        }
     }
 
     @Benchmark
@@ -153,6 +165,6 @@ public class TelicentAuthorizationEngineBenchmark {
 
     @Benchmark
     public AuthorizationResult authorizeSecureDenied() {
-        return engine.authorize(openRequest);
+        return engine.authorize(deniedRequest);
     }
 }
