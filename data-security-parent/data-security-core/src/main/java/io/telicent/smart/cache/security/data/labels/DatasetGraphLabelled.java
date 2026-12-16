@@ -76,6 +76,19 @@ public interface DatasetGraphLabelled extends DatasetGraph {
     SecurityLabelsParser labelsParser();
 
     /**
+     * Gets the default label of this dataset, i.e. the label that applies to quads that have no label of their own
+     * <p>
+     * This is a read-only view, it does not change how the dataset applies labels.  The default implementation
+     * reports no default label so that existing implementations continue to compile and behave as before.
+     * </p>
+     *
+     * @return Default label, or empty if this dataset has no default label, or does not expose it
+     */
+    default Optional<SecurityLabels<?>> defaultLabel() {
+        return Optional.empty();
+    }
+
+    /**
      * Applies the given labels to the given quads, which are expected to have already been written to this dataset
      *
      * @param quads  Quads to label
