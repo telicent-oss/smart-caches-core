@@ -34,4 +34,16 @@ public class TestDatasetGraphLabelled {
         // Then
         Assert.assertTrue(metrics.isEmpty());
     }
+
+    @Test
+    public void givenLabelledDataset_whenGettingDefaultLabel_thenNoDefaultLabelByDefault() {
+        // Given
+        final var labelled = mock(DatasetGraphLabelled.class, CALLS_REAL_METHODS);
+
+        // When
+        final var label = labelled.defaultLabel();
+
+        // Then
+        Assert.assertTrue(label.isEmpty());
+    }
 }
