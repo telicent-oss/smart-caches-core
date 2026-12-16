@@ -1,5 +1,16 @@
 # Change Log
 
+## 1.12.3
+
+- Data Security improvements:
+    - Added a `defaultLabel` method to `DatasetGraphLabelled`, which by default returns `Optional.empty()`
+- Build improvements:
+    - OpenTelemetry SDK upgraded to 1.69.0
+    - Smart Cache Storage upgraded to 0.17.0
+    - Debug tools Docker image base upgraded to `telicent-java21` 1.2.90
+    - Various build and test plugins upgraded to latest available
+    - Fixed processing of results in the authorization engine benchmarks
+
 ## 1.12.2
 - Bug fix: kafka no longer stops after restore. 
 - Event Source improvements:
