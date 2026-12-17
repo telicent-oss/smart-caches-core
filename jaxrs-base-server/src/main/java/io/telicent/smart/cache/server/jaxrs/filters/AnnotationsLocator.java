@@ -15,6 +15,7 @@
  */
 package io.telicent.smart.cache.server.jaxrs.filters;
 
+import jakarta.ws.rs.container.ResourceInfo;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
@@ -29,6 +30,25 @@ import java.util.List;
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class AnnotationsLocator {
+
+    /**
+     * Placeholder used in resource keys when the resource class or method is unknown
+     */
+    static final String UNKNOWN = "<unknown>";
+
+    /**
+     * Gets a cache key for this resource to avoid us needing to scan for annotations on every request
+     *
+     * @param resourceInfo Resource information
+     * @return Resource key
+     */
+    static String resourceKey(ResourceInfo resourceInfo) {
+        String prefix = resourceInfo.getResourceClass() != null ? resourceInfo.getResourceClass().getCanonicalName() :
+                        UNKNOWN;
+        String suffix = resourceInfo.getResourceMethod() != null ? resourceInfo.getResourceMethod().getName() :
+                        UNKNOWN;
+        return prefix + "-" + suffix;
+    }
 
     /**
      * Finds all the instances of a given annotation for the resource method, it's containing class, and any parent

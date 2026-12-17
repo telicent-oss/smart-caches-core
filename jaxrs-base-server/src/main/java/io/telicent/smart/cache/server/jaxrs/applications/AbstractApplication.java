@@ -17,6 +17,7 @@ package io.telicent.smart.cache.server.jaxrs.applications;
 
 import io.telicent.servlet.auth.jwt.jaxrs3.JwtAuthFilter;
 import io.telicent.smart.cache.configuration.Configurator;
+import io.telicent.smart.cache.projectors.utils.concurrency.ConcurrencyLimitConfig;
 import io.telicent.smart.cache.projectors.utils.ratelimits.RateLimitConfig;
 import io.telicent.smart.cache.server.jaxrs.errors.*;
 import io.telicent.smart.cache.server.jaxrs.filters.*;
@@ -76,6 +77,11 @@ public abstract class AbstractApplication extends Application {
             classes.add(RateLimitFilter.class);
         }
 
+        // Enable concurrency limiting if not explicitly disabled
+        if (isConcurrencyLimitingEnabled()) {
+            classes.add(ConcurrencyLimitFeature.class);
+        }
+
         // Message Body Writers
         classes.add(ProblemPlainTextWriter.class);
 
@@ -111,6 +117,19 @@ public abstract class AbstractApplication extends Application {
      */
     protected boolean isRateLimitingEnabled() {
         return !Configurator.get(RateLimitConfig.DISABLE_RATE_LIMITS, Boolean::parseBoolean, false);
+    }
+
+    /**
+     * Gets whether concurrency limiting is enabled for this application
+     * <p>
+     * Default implementation returns true <strong>UNLESS</strong> the
+     * {@link ConcurrencyLimitConfig#DISABLE_CONCURRENCY_LIMITS} configuration is set explicitly to {@code true}.
+     * </p>
+     *
+     * @return True if enabled, false otherwise
+     */
+    protected boolean isConcurrencyLimitingEnabled() {
+        return !Configurator.get(ConcurrencyLimitConfig.DISABLE_CONCURRENCY_LIMITS, Boolean::parseBoolean, false);
     }
 
     /**

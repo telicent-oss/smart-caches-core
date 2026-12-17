@@ -54,7 +54,6 @@ import java.util.Collections;
 public class RateLimitFilter implements ContainerRequestFilter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RateLimitFilter.class);
-    protected static final String UNKNOWN = "<unknown>";
 
     @Context
     private ResourceInfo resourceInfo;

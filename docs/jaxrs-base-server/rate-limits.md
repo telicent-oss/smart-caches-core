@@ -7,6 +7,9 @@ classes or resource methods.  Our `RateLimitFilter` that is automatically regist
 class and parent class levels and applies all of them independently so a request can be subject to multiple rate limits.
 If any rate limit is exceeded then an [error](#customising-the-error-response) is produced.
 
+Rate limits only bound how often requests start, to bound how many requests are in-flight at once see
+[Concurrency Limits](concurrency-limits.md).
+
 # Minimal Rate Limit
 
 The following is a minimal `@RateLimit` annotation:

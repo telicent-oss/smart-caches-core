@@ -208,7 +208,7 @@ public class TestRateLimitFilter extends AbstractRequestFilterTests {
     private List<RateLimitSpec> getDiscoveredLimits() {
         return ((JaxRsRateLimitingEngine) this.attributes.get(
                 RateLimitInit.ATTRIBUTE_RATE_LIMIT_ENGINE)).discovered(
-                JaxRsRateLimitingEngine.resourceKey(this.resourceInfo));
+                AnnotationsLocator.resourceKey(this.resourceInfo));
     }
 
     @Test

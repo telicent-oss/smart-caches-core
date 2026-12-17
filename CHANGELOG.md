@@ -1,5 +1,13 @@
 # Change Log
 
+## 1.12.3
+- JAX-RS Base Server improvements:
+    - Added [concurrency limiting](docs/jaxrs-base-server/concurrency-limits.md) via a new `@ConcurrencyLimit`
+      annotation, bounding how many requests may be in-flight at once.  Exceeded requests receive a
+      `503 Service Unavailable` with a `Retry-After` header.
+- Projectors Core improvements:
+    - Added a `ConcurrencyLimitingEngine` that applications not using JAX-RS may use directly.
+
 ## 1.12.2
 - Bug fix: kafka no longer stops after restore. 
 - Event Source improvements:

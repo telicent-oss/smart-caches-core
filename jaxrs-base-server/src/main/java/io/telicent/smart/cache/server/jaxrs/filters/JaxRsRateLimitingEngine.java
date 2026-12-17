@@ -25,7 +25,6 @@ import io.telicent.smart.cache.projectors.utils.ratelimits.RateLimitConfig;
 import io.telicent.smart.cache.projectors.utils.ratelimits.RateLimitSpec;
 import io.telicent.smart.cache.projectors.utils.ratelimits.RateLimitingEngine;
 import io.telicent.smart.cache.server.jaxrs.annotations.RateLimit;
-import jakarta.ws.rs.container.ResourceInfo;
 import lombok.Builder;
 
 import java.io.Closeable;
@@ -65,19 +64,6 @@ public class JaxRsRateLimitingEngine extends RateLimitingEngine<JaxRsRatelimitCo
                                                 new CaffeineRegistryStore<>(limitCache));
     }
 
-    /**
-     * Gets a cache key for this resource to avoid us needing to scan for annotations on every request
-     *
-     * @return Resource key
-     */
-    static String resourceKey(ResourceInfo resourceInfo) {
-        String prefix = resourceInfo.getResourceClass() != null ? resourceInfo.getResourceClass().getCanonicalName() :
-                        RateLimitFilter.UNKNOWN;
-        String suffix = resourceInfo.getResourceMethod() != null ? resourceInfo.getResourceMethod().getName() :
-                        RateLimitFilter.UNKNOWN;
-        return prefix + "-" + suffix;
-    }
-
     @Override
     protected RateLimiterRegistry getRegistry(JaxRsRatelimitContext context) {
         return this.registry;
@@ -97,7 +83,7 @@ public class JaxRsRateLimitingEngine extends RateLimitingEngine<JaxRsRatelimitCo
 
     @Override
     protected List<RateLimitSpec> discoverRateLimits(JaxRsRatelimitContext context) {
-        return this.discoveryCache.get(resourceKey(context.resourceInfo()), k -> AnnotationsLocator.findAnnotations(
+        return this.discoveryCache.get(AnnotationsLocator.resourceKey(context.resourceInfo()), k -> AnnotationsLocator.findAnnotations(
                                                                                                            context.resourceInfo().getResourceMethod(), context.resourceInfo().getResourceClass(), RateLimit.class)
                                                                                                    .stream()
                                                                                                    .map(JaxRsRateLimitingEngine::toSpec)

@@ -15,6 +15,7 @@
  */
 package io.telicent.smart.cache.projectors.utils.concurrency;
 
+import org.awaitility.Awaitility;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -36,6 +37,12 @@ public class TestConcurrencyLimitingEngine extends AbstractConcurrencyLimitTests
 
     private static ConcurrencyLimitSpec limit(String name, int max, long waitTime) {
         return ConcurrencyLimitSpec.builder().name(name).maxConcurrency(max).waitTime(waitTime).build();
+    }
+
+    private static void awaitBlockedOnPermit(AtomicReference<Thread> thread) {
+        Awaitility.await()
+                  .atMost(Duration.ofSeconds(5))
+                  .until(() -> thread.get() != null && thread.get().getState() == Thread.State.TIMED_WAITING);
     }
 
     private static void verifyNoLeaks(ConcurrencyLimitingEngine<?> engine, String name, int max) {
@@ -235,8 +242,12 @@ public class TestConcurrencyLimitingEngine extends AbstractConcurrencyLimitTests
             verifyPermitted(holder);
 
             // When
-            Future<ConcurrencyLimitResult> waiter = executor.submit(() -> engine.acquire(List.of(spec)));
-            Thread.sleep(100);
+            AtomicReference<Thread> waitingThread = new AtomicReference<>();
+            Future<ConcurrencyLimitResult> waiter = executor.submit(() -> {
+                waitingThread.set(Thread.currentThread());
+                return engine.acquire(List.of(spec));
+            });
+            awaitBlockedOnPermit(waitingThread);
             Assert.assertFalse(waiter.isDone(), "Second request should be waiting for a permit");
             holder.getPermit().release();
 
@@ -286,7 +297,7 @@ public class TestConcurrencyLimitingEngine extends AbstractConcurrencyLimitTests
 
             // When
             waiter.start();
-            Thread.sleep(100);
+            awaitBlockedOnPermit(new AtomicReference<>(waiter));
             waiter.interrupt();
             waiter.join(5_000);
 
