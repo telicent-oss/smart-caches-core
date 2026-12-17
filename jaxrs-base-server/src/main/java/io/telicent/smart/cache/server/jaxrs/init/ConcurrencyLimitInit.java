@@ -69,7 +69,9 @@ public class ConcurrencyLimitInit implements ServerConfigInit {
 
     @Override
     public void contextInitialized(ServletContextEvent sce) {
-        if (Configurator.get(ConcurrencyLimitConfig.DISABLE_CONCURRENCY_LIMITS, Boolean::parseBoolean, false)) {
+        boolean disabled =
+                Configurator.get(ConcurrencyLimitConfig.DISABLE_CONCURRENCY_LIMITS, Boolean::parseBoolean, false);
+        if (disabled) {
             LOGGER.warn("Concurrency Limiting explicitly disabled via configuration");
             return;
         }

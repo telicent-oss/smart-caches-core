@@ -21,6 +21,8 @@ import org.glassfish.jersey.server.monitoring.ApplicationEventListener;
 import org.glassfish.jersey.server.monitoring.RequestEvent;
 import org.glassfish.jersey.server.monitoring.RequestEventListener;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * Releases permits acquired by the {@link ConcurrencyLimitFilter} when a request finishes
  * <p>
@@ -49,17 +51,18 @@ public class ConcurrencyLimitReleaseListener implements ApplicationEventListener
      * </p>
      */
     static final class PermitReleaser implements RequestEventListener {
-        private volatile ConcurrencyPermit permit;
+        private final AtomicReference<ConcurrencyPermit> permit = new AtomicReference<>();
 
         @Override
         public void onEvent(RequestEvent event) {
-            if (this.permit == null && event.getContainerRequest() != null && event.getContainerRequest()
-                                                                                    .getProperty(
-                                                                                            ConcurrencyLimitFilter.PERMIT_PROPERTY) instanceof ConcurrencyPermit found) {
-                this.permit = found;
+            if (this.permit.get() == null && event.getContainerRequest() != null && event.getContainerRequest()
+                                                                                          .getProperty(
+                                                                                                  ConcurrencyLimitFilter.PERMIT_PROPERTY) instanceof ConcurrencyPermit found) {
+                this.permit.compareAndSet(null, found);
             }
-            if (event.getType() == RequestEvent.Type.FINISHED && this.permit != null) {
-                this.permit.release();
+            ConcurrencyPermit held = this.permit.get();
+            if (event.getType() == RequestEvent.Type.FINISHED && held != null) {
+                held.release();
             }
         }
     }
