@@ -45,6 +45,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -90,8 +91,9 @@ public final class DistributionLifecycleConfiguration {
 
     /**
      * Environment variable specifying the startup timeout used by
-     * {@link #createTracker(KafkaConfiguration, String, DistributionLifecycleStateStore, int, List)} to control how
-     * long it waits for startup checks to complete before failing and/or returning control to the caller.  Default is
+     * {@link #createTracker(KafkaConfiguration, String, DistributionLifecycleStateStore, int, List)} to control
+     * the maximum total time for source validation, connection and catch-up. Startup returns as soon as the tracker
+     * is ready, and fails if it exits or cannot catch up within this limit. Default is
      * {@link #DEFAULT_STARTUP_TIMEOUT}.
      */
     public static final String DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT = "DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT";
@@ -276,6 +278,7 @@ public final class DistributionLifecycleConfiguration {
         boolean emptyStateStore = stateStore.isEmpty();
         KafkaEventSource<LazyUUID, LazyEnvelope> source = createKafkaSource(kafkaConfig, stateStore);
         Duration trackerStartupTimeout = resolveTrackerStartupTimeout();
+        long startupDeadline = System.nanoTime() + trackerStartupTimeout.toNanos();
         String currentSourceId = determineSourceIdentity(source, trackerStartupTimeout);
         String recordedSourceId = stateStore.getSourceIdentity();
         if (recordedSourceId != null) {
@@ -298,6 +301,16 @@ public final class DistributionLifecycleConfiguration {
             stateStore.setSourceIdentity(currentSourceId);
         }
 
+        // The time spent above counts towards the startup timeout, so the tracker only gets what is left of it
+        // NB - Must not pass on a zero/negative timeout as the tracker would replace it with its default timeout
+        Duration remainingTimeout =
+                Duration.ofNanos(startupDeadline - System.nanoTime()).truncatedTo(ChronoUnit.MILLIS);
+        if (remainingTimeout.isZero() || remainingTimeout.isNegative()) {
+            source.close();
+            throw new IllegalStateException(
+                    "Distribution Lifecycle startup timeout of " + trackerStartupTimeout + " elapsed while determining the event source identity");
+        }
+
         KafkaSink<LazyUUID, LazyEnvelope> dlq = null;
         if (kafkaConfig.isValidForDlq()) {
             //@formatter:off
@@ -315,7 +328,7 @@ public final class DistributionLifecycleConfiguration {
                                            .listeners(listeners)
                                            .stateStore(stateStore)
                                            .pollTimeout(Duration.ofSeconds(5))
-                                           .trackerStartupTimeout(trackerStartupTimeout)
+                                           .trackerStartupTimeout(remainingTimeout)
                                            .build();
     }
 
@@ -421,7 +434,7 @@ public final class DistributionLifecycleConfiguration {
                 try {
                     DescribeTopicsResult topics = checker.getAdminClient().describeTopics(kafkaSource.getTopics());
                     Map<String, TopicDescription> descriptions =
-                            topics.allTopicNames().get(kafkaTimeout.toSeconds(), TimeUnit.SECONDS);
+                            topics.allTopicNames().get(kafkaTimeout.toMillis(), TimeUnit.MILLISECONDS);
                     return descriptions.values()
                                        .stream()
                                        .sorted(Comparator.comparing(TopicDescription::name))

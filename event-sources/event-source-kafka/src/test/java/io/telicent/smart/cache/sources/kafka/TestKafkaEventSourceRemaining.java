@@ -97,6 +97,29 @@ public class TestKafkaEventSourceRemaining {
     }
 
     @Test
+    public void givenBufferedEvents_whenPolling_thenAssignmentSnapshotDoesNotWaitForAnEmptyPoll() {
+        MockKafkaEventSource<Integer, String> source = createSource(3);
+        Assert.assertFalse(source.hadPartitionsAssigned());
+        take(source);
+        Assert.assertFalse(source.getMockConsumer().assignment().isEmpty());
+        Assert.assertEquals(source.remaining(), Long.valueOf(2));
+        Assert.assertTrue(source.hadPartitionsAssigned(), "Assignment must be visible before any readiness check");
+    }
+
+    @Test
+    public void givenPartiallyKnownZeroLag_whenCheckingCatchUp_thenWaitsForEveryTopic() {
+        String other = TestKafkaEventSource.TEST_TOPIC + "-other";
+        MockKafkaEventSource<Integer, String> source = createSource(Set.of(TestKafkaEventSource.TEST_TOPIC, other), 0);
+        Mockito.doReturn(0L).when(this.policy).currentLag(TestKafkaEventSource.TEST_TOPIC);
+        Mockito.doReturn(null).when(this.policy).currentLag(other);
+        Assert.assertNull(source.poll(POLL));
+        Assert.assertEquals(source.remaining(), Long.valueOf(0));
+        Assert.assertFalse(source.isCaughtUp(), "A partial zero must not count as caught up");
+        Mockito.doReturn(0L).when(this.policy).currentLag(other);
+        Assert.assertTrue(source.isCaughtUp());
+    }
+
+    @Test
     public void givenBufferedEvents_whenAskingRemainingAfterEachEvent_thenItIsRight_andLagIsWorkedOutOncePerFill() {
         // Given
         int total = 50;

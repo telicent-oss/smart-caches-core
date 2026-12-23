@@ -21,18 +21,14 @@ import io.telicent.smart.cache.distribution.lifecycle.events.LifecycleAction;
 import io.telicent.smart.cache.distribution.lifecycle.events.listeners.DistributionLifecycleListener;
 import io.telicent.smart.cache.distribution.lifecycle.events.listeners.DistributionLifecycleStateStoreSink;
 import io.telicent.smart.cache.distribution.lifecycle.store.DistributionLifecycleStateStore;
-import io.telicent.smart.cache.observability.LibraryVersion;
-import io.telicent.smart.cache.payloads.Envelope;
 import io.telicent.smart.cache.payloads.LazyEnvelope;
 import io.telicent.smart.cache.payloads.LazyUUID;
-import io.telicent.smart.cache.payloads.Metadata;
 import io.telicent.smart.cache.projectors.Sink;
 import io.telicent.smart.cache.projectors.driver.ProjectorDriver;
 import io.telicent.smart.cache.sources.Event;
 import io.telicent.smart.cache.sources.EventSource;
 import io.telicent.smart.cache.sources.kafka.KafkaEventSource;
 import io.telicent.smart.cache.sources.kafka.TopicExistenceChecker;
-import io.telicent.smart.cache.sources.memory.SimpleEvent;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.ToString;
@@ -41,7 +37,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -66,6 +61,11 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
      * Default startup timeout used to wait for the tracker to complete its startup checks
      */
     public static final Duration DEFAULT_TRACKER_STARTUP_TIMEOUT = Duration.ofSeconds(5);
+    /**
+     * Longest poll used until the tracker has caught up.  Readiness is only detected after an empty poll, so polling for
+     * the full poll timeout would delay every startup by that long, and fail it if the startup timeout was no longer.
+     */
+    private static final Duration MAX_STARTUP_POLL = Duration.ofMillis(250);
     private static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(5);
 
     @ToString.Exclude
@@ -94,12 +94,11 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
      * @param listenerThreads       Configures the number of background threads used to fire off listener events, this
      *                              should be configured appropriately depending on whether listeners may require
      *                              significant time to process events
-     * @param pollTimeout           Poll timeout when polling the event source for lifecycle events
+     * @param pollTimeout           Poll timeout when polling the event source for lifecycle events, shorter polls are
+     *                              used until the tracker has caught up
      * @param dlq                   DLQ to which malformed/unprocessable lifecycle events should be forwarded
-     * @param trackerStartupTimeout How long to wait to ensure that the tracker projection background thread is running
-     *                              and stable.  This wait is used twice, once to ensure the background thread is
-     *                              running and once again to allow time for the projection to catch up if lag is
-     *                              particularly high
+     * @param trackerStartupTimeout Maximum total time for source validation and the tracker projection to
+     *                              connect and catch up; startup returns as soon as it is ready
      * @param trackerCheckInterval  How frequently to check that the tracker projection background thread is still
      *                              running
      * @throws NullPointerException     If any of the required parameters are {@code null}
@@ -131,11 +130,12 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
         // This is so that if any of the startup checks fail, and we mark the tracker state as FAILED, then we clean up
         // the resources we've been given that may leak
         Duration startupTimeout = getStartupTimeout(trackerStartupTimeout);
+        long startupDeadline = System.nanoTime() + startupTimeout.toNanos();
         try {
             // Actively validate the given event source is usable
             this.trackerState = TrackerState.STARTING;
             LOGGER.info("Distribution Lifecycle Tracker is starting and performing startup checks...");
-            validateEventSource(eventSource, stateStore, startupTimeout);
+            validateEventSource(eventSource, stateStore, startupDeadline);
 
             // Set up a ProjectorDriver that reads lifecycle events from the event source and updates the state store while
             // firing off the registered application listeners
@@ -148,8 +148,7 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
             LOGGER.info("Starting tracker projection...");
             this.future = this.executor.submit(this.driver);
 
-            performStartupChecks(startupTimeout);
-            waitForCatchUp(startupTimeout);
+            waitForCatchUp(startupDeadline, startupTimeout);
 
             // Only if we reach the end of the constructor do we consider the tracker to be running
             this.lastTrackerCheck = System.currentTimeMillis();
@@ -181,11 +180,11 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
      *
      * @param eventSource    Event source to validate
      * @param stateStore     Distribution Lifecycle State Store
-     * @param startupTimeout
+     * @param startupDeadline Monotonic deadline shared by all startup checks
      * @throws IllegalStateException If the source is closed, exhausted, or refers to missing Kafka topics
      */
     private void validateEventSource(EventSource<LazyUUID, LazyEnvelope> eventSource,
-                                     DistributionLifecycleStateStore stateStore, Duration startupTimeout) {
+                                     DistributionLifecycleStateStore stateStore, long startupDeadline) {
         if (eventSource.isClosed()) {
             this.trackerState = TrackerState.FAILED;
             throw new IllegalStateException("Provided event source has already been closed");
@@ -194,7 +193,7 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
             throw new IllegalStateException("Provided event source has already been exhausted");
         } else if (eventSource instanceof KafkaEventSource<LazyUUID, LazyEnvelope> kafkaSource) {
             TopicExistenceChecker checker = kafkaSource.getTopicExistenceChecker();
-            if (!checker.allTopicsExist(startupTimeout)) {
+            if (!checker.allTopicsExist(timeLeft(startupDeadline))) {
                 this.trackerState = TrackerState.FAILED;
                 throw new IllegalStateException(
                         "Provided Kafka event source uses topics (" + StringUtils.join(kafkaSource.getTopics(),
@@ -202,7 +201,7 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
             }
         }
 
-        validateSourceIdentity(eventSource, stateStore, startupTimeout);
+        validateSourceIdentity(eventSource, stateStore, timeLeft(startupDeadline));
 
         LOGGER.info("Verified that provided event source appears to be a valid source of lifecycle events");
     }
@@ -260,16 +259,19 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
     private ProjectorDriver<LazyUUID, LazyEnvelope, Event<LazyUUID, LazyEnvelope>> createDriver(
             DistributionLifecycleStateStoreSink sink, String application, Sink<Event<LazyUUID, LazyEnvelope>> dlq,
             Duration pollTimeout) {
+        Duration runningPoll = Objects.requireNonNullElse(pollTimeout, Duration.ofSeconds(5));
+        Duration startupPoll = runningPoll.compareTo(MAX_STARTUP_POLL) < 0 ? runningPoll : MAX_STARTUP_POLL;
         //@formatter:off
         this.projector = DistributionLifecycleProjector.builder()
                                                        .store(this.stateStore)
                                                        .application(application)
                                                        .dlq(dlq)
+                                                       .startupReady(this::sourceReady)
                                                        .build();
         return ProjectorDriver.<LazyUUID, LazyEnvelope, Event<LazyUUID, LazyEnvelope>>create()
                               .source(this.eventSource)
                               .unlimited()
-                              .pollTimeout(Objects.requireNonNullElse(pollTimeout, Duration.ofSeconds(5)))
+                              .pollTimeoutSupplier(() -> this.projector.isCaughtUp() ? runningPoll : startupPoll)
                               .projector(projector)
                               .destination(sink)
                               .threadName("DistributionLifecycleTracker")
@@ -297,24 +299,7 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
             // as completed BUT other applications MAY not have done.  Thus, we need this extra non-completion check in
             // case the active event has been completed by our application.
             if (state != ApplicationState.Completed) {
-                // NB - In order to push this back into the sink and re-trigger listeners we have to re-wrap it into an
-                //      Envelope
-                //      We inject fresh metadata into the envelope as generally the consumer only cares about the body
-                //      representing the action and not the surrounding metadata
-                final LazyEnvelope envelope = LazyEnvelope.of(
-                        Envelope.create()
-                                .id(UUID.randomUUID())
-                                .metadata(Metadata.create()
-                                                  .generatedAt(Date.from(Instant.now()))
-                                                  .generatedBy("distribution-lifecycle-tracker")
-                                                  .generatorVersion(LibraryVersion.get("distribution-lifecycle"))
-                                                  .documentFormat(LifecycleAction.DOCUMENT_FORMAT)
-                                                  .build())
-                                .bodyFrom(action)
-                                .build());
-                driver.getProjector()
-                      .project(new SimpleEvent<>(Collections.emptyList(), LazyUUID.of(action.getEventId()), envelope),
-                               sink);
+                this.projector.retrigger(action, "distribution-lifecycle-tracker", sink);
                 retriggered++;
             }
         }
@@ -322,91 +307,72 @@ public final class DistributionLifecycleTracker implements AutoCloseable {
     }
 
     /**
-     * Waits briefly to confirm the tracker projection has started and is not going to fail immediately
-     *
-     * @param startupTimeout How long to wait
-     * @throws IllegalStateException If the projection exited prematurely or failed
+     * Called only on the polling thread after an empty poll, once all delivered events have been processed.
+     * Kafka needs assigned partitions and complete lag information. Other sources that cannot report lag use a
+     * successful empty poll as their readiness signal.
      */
-    private void performStartupChecks(Duration startupTimeout) {
-        // Wait a little bit to ensure that the tracker is not going to fail immediately
-        // This is necessary for several reasons:
-        // 1) The tracker projection is on a background thread so may not immediately be started
-        // 2) Depending on the event source establishing the initial connection may take a few seconds to know whether
-        //    the connection is valid, and we can poll() events from it
-        // 3) While for Kafka event sources we've already established the lifecycle topic exists we haven't yet
-        //    established that we're actually able to read events from it
-        try {
-            LOGGER.info("Performing startup checks on tracker projection...");
-            this.future.get(startupTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    private boolean sourceReady() {
+        if (this.eventSource instanceof KafkaEventSource<?, ?> kafkaSource) {
+            return kafkaSource.isCaughtUp();
+        }
+        Long remaining = this.eventSource.remaining();
+        return remaining == null || remaining == 0L;
+    }
 
-            // If we get here, and not a timeout exception this means the projection already completed, this most likely
-            // means an exhausted/misbehaving event source as other error conditions would manifest as a visible failure
-            // and fall into one of the catch blocks
-            this.trackerState = TrackerState.FAILED;
-            LOGGER.error("Tracker projection exited prematurely - likely bad/misbehaving event source");
-            throw prematureExit();
-        } catch (InterruptedException e) {
-            this.trackerState = TrackerState.FAILED;
-            LOGGER.error("Interrupted during startup checks");
-            // Startup checks run on the calling thread, so preserve the interrupt for whatever is driving
-            // application startup, otherwise an outer blocking call will never see the shutdown request
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(
-                    "Interrupted while waiting to see if tracker projection is running successfully", e);
-        } catch (ExecutionException e) {
-            this.trackerState = TrackerState.FAILED;
-            LOGGER.error("Tracker projection failed: ", e);
-            throw new IllegalStateException("Tracker projection failed, see cause for details", e);
-        } catch (TimeoutException e) {
-            // This is the expected good outcome, if we get a timeout that means our projection thread is still
-            // running and hasn't immediately exited/errored, therefore we can assume it is stable
-        } finally {
-            // If we failed to start up make sure to clean up our projector and executor service
-            // Most likely the driver already failed if we're here but not harmful to explicitly cancel it as well
-            if (this.trackerState == TrackerState.FAILED) {
-                this.driver.cancel();
-                this.executor.shutdownNow();
+    private static Duration timeLeft(long deadline) {
+        return Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()));
+    }
+
+    /**
+     * Waits for readiness and observes background failure using the same deadline as source validation.
+     */
+    private void waitForCatchUp(long startupDeadline, Duration startupTimeout) {
+        LOGGER.info("Performing startup checks on tracker projection...");
+        while (true) {
+            try {
+                // Check termination before readiness, including on the final iteration.
+                if (this.future.isDone()) {
+                    this.future.get();
+                    throw prematureExit();
+                }
+                long remainingNanos = timeLeft(startupDeadline).toNanos();
+                if (remainingNanos == 0L) {
+                    throw startupTimedOut(startupTimeout);
+                }
+                if (this.projector.isCaughtUp()) {
+                    return;
+                }
+                // A completed future wakes startup immediately; a timeout simply means readiness should be checked again.
+                this.future.get(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(25)), TimeUnit.NANOSECONDS);
+                throw prematureExit();
+            } catch (TimeoutException e) {
+                // Continue until ready, failed or the shared deadline expires.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for tracker projection startup", e);
+            } catch (ExecutionException e) {
+                throw new IllegalStateException("Tracker projection failed, see cause for details", e);
             }
         }
     }
 
     /**
-     * Waits for the tracker projection to catch up with the lifecycle topic so the application makes decisions from an
-     * up-to-date view
+     * Produces the error for a tracker that wasn't ready in time, distinguishing a Kafka source that was never assigned
+     * any partitions, as that needs a configuration fix rather than a longer timeout
      *
-     * @param startupTimeout How long to wait for the projection to catch up
-     * @throws IllegalStateException If the projection cannot catch up within the timeout, or exits prematurely
+     * @param startupTimeout Configured startup timeout
+     * @return Error
      */
-    private void waitForCatchUp(Duration startupTimeout) {
-        // We've now established that the tracker is running, next we need to ensure that it is up to date with the
-        // lifecycle events otherwise our application may make the wrong decisions about how to handle distributions
-        Long remaining = eventSource.remaining();
-        long start = System.currentTimeMillis();
-        while (!this.projector.isCaughtUp()) {
-            Duration elapsed = Duration.ofMillis(System.currentTimeMillis() - start);
-            if (elapsed.compareTo(startupTimeout) >= 0) {
-                this.trackerState = TrackerState.FAILED;
-                LOGGER.error("Timed out waiting for tracker to catch up with lifecycle events after {}",
-                             startupTimeout);
-                throw new IllegalStateException(
-                        "Tracker projection has lag of " + remaining + " meaning we cannot make up to date decisions about distribution lifecycle");
-            }
-
-            LOGGER.info("Tracker has current lag of {}, waiting for it to catch up...", remaining);
-
-            try {
-                Thread.sleep(250);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                if (this.future.isDone() || this.future.isCancelled()) {
-                    this.trackerState = TrackerState.FAILED;
-                    LOGGER.error("Tracker projection exited unexpectedly while catching up while lifecycle events");
-                    this.executor.shutdownNow();
-                    throw prematureExit();
-                }
-            }
-            remaining = eventSource.remaining();
+    private IllegalStateException startupTimedOut(Duration startupTimeout) {
+        String message;
+        if (this.eventSource instanceof KafkaEventSource<?, ?> kafkaSource && !kafkaSource.hadPartitionsAssigned()) {
+            message = "Tracker was not assigned any partitions of Kafka topic(s) " + StringUtils.join(
+                    kafkaSource.getTopics(), ", ") + " within " + startupTimeout + ", so it cannot see lifecycle events. Check whether another instance is using consumer group '" + kafkaSource.getConsumerGroup() + "', each instance must use its own";
+        } else {
+            message = "Tracker did not catch up within " + startupTimeout + ", tracker projection has lag of " + this.eventSource.remaining() + " meaning we cannot make up to date decisions about distribution lifecycle";
         }
+        LOGGER.error(message);
+        return new IllegalStateException(message);
     }
 
     /**

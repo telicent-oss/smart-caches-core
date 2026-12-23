@@ -119,6 +119,7 @@ public class KafkaEventSource<TKey, TValue>
     @SuppressWarnings("unused")
     private final ObservableLongGauge lagMetric;
     private volatile boolean resetInProgress = false;
+    private volatile boolean partitionsAssigned = false;
 
     private Long lastObservedLag = null;
     /**
@@ -335,6 +336,7 @@ public class KafkaEventSource<TKey, TValue>
             }
             this.consumer.pause(this.consumer.assignment());
             ConsumerRecords<TKey, TValue> records = this.consumer.poll(wait);
+            this.partitionsAssigned = !this.consumer.assignment().isEmpty();
             if (!records.isEmpty()) {
                 for (TopicPartition partition : records.partitions()) {
                     this.consumer.seek(partition, records.records(partition).get(0).offset());
@@ -573,6 +575,36 @@ public class KafkaEventSource<TKey, TValue>
             }
         }
         return actualRemaining + events.size();
+    }
+
+    /**
+     * Reports whether assigned partitions have a known zero lag and no buffered events remain.
+     * This must be called on the polling thread, after processing the events returned by previous polls.
+     * Unknown or partially known lag is never considered caught up.
+     *
+     * @return Whether the source is caught up
+     */
+    public boolean isCaughtUp() {
+        if (Thread.currentThread() != this.pollThread) {
+            return false;
+        }
+        this.partitionsAssigned = !this.consumer.assignment().isEmpty();
+        if (!this.partitionsAssigned) {
+            return false;
+        }
+        Long remaining = remaining();
+        return remaining != null && remaining == 0L && this.kafkaLag != null;
+    }
+
+    /**
+     * Reports whether this source had any partitions assigned after its last completed consumer poll or on-thread
+     * readiness check. This snapshot is updated even when the poll returns events, so diagnostics do not need to wait
+     * for the backlog to drain. This may be called from any thread.
+     *
+     * @return Whether partitions were assigned, {@code false} before polling begins
+     */
+    public boolean hadPartitionsAssigned() {
+        return this.partitionsAssigned;
     }
 
     /**
@@ -845,6 +877,7 @@ public class KafkaEventSource<TKey, TValue>
             Duration finalTimeout = timeout;
             records = TelicentMetrics.time(this.pollTimingMetric, this.metricAttributes,
                                            () -> this.consumer.poll(finalTimeout));
+            this.partitionsAssigned = !this.consumer.assignment().isEmpty();
             if (this.resetInProgress) {
                 // If a reset started while we were in a poll() then we should in principal have been interrupted by the
                 // KafkaConsumer.wakeup() call and fall into the catch block

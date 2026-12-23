@@ -47,9 +47,12 @@ import org.slf4j.LoggerFactory;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import java.util.function.BooleanSupplier;
 
 @Builder
 // java:S2143 - java.util.Date is the Jackson-serialised wire type for this model; changing it would alter the JSON format
@@ -70,7 +73,25 @@ public class DistributionLifecycleProjector
     private final Sink<Event<LazyUUID, LazyEnvelope>> dlq;
     @Getter
     private volatile boolean caughtUp;
+    @Builder.Default
+    private final BooleanSupplier startupReady = () -> true;
+    /**
+     * Failed events we've re-triggered but not yet seen the application respond to.  Acknowledgements only update the
+     * state store once they've been read back from the event source, so until then the event still appears to be failed
+     * and must not be re-triggered again.  Only used by one thread at a time, the tracker hands over to the projection
+     * thread when it starts the projection.
+     */
+    private final Set<UUID> awaitingResponse = new HashSet<>();
 
+    @Override
+    public void idle(Sink<Event<LazyUUID, LazyEnvelope>> sink) {
+        // Unlike stalled(), idle() runs after every empty poll, including while Kafka is joining its group.
+        if (!this.caughtUp && this.startupReady.getAsBoolean()) {
+            // Only now are the application states up to date, so do the check that stalled() skipped
+            retriggerFailedEvents(sink);
+            this.caughtUp = true;
+        }
+    }
 
     @Override
     public void project(Event<LazyUUID, LazyEnvelope> event, Sink<Event<LazyUUID, LazyEnvelope>> sink) {
@@ -79,6 +100,41 @@ public class DistributionLifecycleProjector
         } catch (LifecycleEventRejectedException e) {
             quarantine(event, e);
         }
+        // Checked after every event, as by the next stall the application may have retried, and failed, again
+        this.awaitingResponse.removeIf(id -> !hasFailed(id));
+    }
+
+    private boolean hasFailed(UUID eventId) {
+        return this.store.getApplicationState(eventId, this.application) == ApplicationState.Failed;
+    }
+
+    /**
+     * Re-triggers the given action, if our application reported it as failed then it won't be re-triggered again until
+     * the application has responded
+     *
+     * @param action      Action to re-trigger
+     * @param generatedBy Component that is re-triggering the action
+     * @param sink        Destination sink
+     */
+    void retrigger(LifecycleAction action, String generatedBy, Sink<Event<LazyUUID, LazyEnvelope>> sink) {
+        // NB - In order to push this back into the sink and re-trigger listeners we have to re-wrap it into an Envelope
+        //      We inject fresh metadata into the envelope as generally the consumer only cares about the body
+        //      representing the action and not the surrounding metadata
+        LazyEnvelope envelope = LazyEnvelope.of(
+                Envelope.create()
+                        .id(UUID.randomUUID())
+                        .metadata(Metadata.create()
+                                          .generatedAt(Date.from(Instant.now()))
+                                          .generatedBy(generatedBy)
+                                          .generatorVersion(LibraryVersion.get("distribution-lifecycle"))
+                                          .documentFormat(LifecycleAction.DOCUMENT_FORMAT)
+                                          .build())
+                        .bodyFrom(action)
+                        .build());
+        if (hasFailed(action.getEventId())) {
+            this.awaitingResponse.add(action.getEventId());
+        }
+        this.project(new SimpleEvent<>(Collections.emptyList(), LazyUUID.of(action.getEventId()), envelope), sink);
     }
 
     private void quarantine(Event<LazyUUID, LazyEnvelope> event, LifecycleEventRejectedException rejection) {
@@ -116,32 +172,25 @@ public class DistributionLifecycleProjector
 
     @Override
     public void stalled(Sink<Event<LazyUUID, LazyEnvelope>> sink) {
-        // First time we stalled (no new events) mark ourselves as caught up
-        this.caughtUp = true;
+        if (this.caughtUp) {
+            retriggerFailedEvents(sink);
+        } else {
+            // Application states may be out of date until we've caught up, at which point idle() does this check
+            idle(sink);
+        }
+    }
 
-        // When stalled check whether there are any active events we might want to re-trigger
-        List<LifecycleAction> active = this.store.activeEvents();
-        for (LifecycleAction action : active) {
-            ApplicationState state = this.store.getApplicationState(action.getEventId(), this.application);
-            if (state == ApplicationState.Failed) {
-                // NB - In order to push this back into the sink we have to re-wrap it into an Envelope
-                //      We inject fresh metadata into the envelope as generally the consumer only cares about the body
-                //      representing the action and not the surrounding metadata
+    /**
+     * Re-triggers any active events that our application has reported as failed, and isn't already retrying
+     *
+     * @param sink Destination sink
+     */
+    private void retriggerFailedEvents(Sink<Event<LazyUUID, LazyEnvelope>> sink) {
+        for (LifecycleAction action : this.store.activeEvents()) {
+            if (hasFailed(action.getEventId()) && !this.awaitingResponse.contains(action.getEventId())) {
                 LOGGER.info("Re-triggering lifecycle event {} for distribution {} due to application reported failure",
                             action.getEventId(), action.getDistributionId());
-                LazyEnvelope envelope = LazyEnvelope.of(
-                        Envelope.create()
-                                .id(UUID.randomUUID())
-                                .metadata(Metadata.create()
-                                                  .generatedAt(Date.from(Instant.now()))
-                                                  .generatedBy("distribution-lifecycle-projector")
-                                                  .generatorVersion(LibraryVersion.get("distribution-lifecycle"))
-                                                  .documentFormat(LifecycleAction.DOCUMENT_FORMAT)
-                                                  .build())
-                                .bodyFrom(action)
-                                .build());
-                this.project(new SimpleEvent<>(Collections.emptyList(), LazyUUID.of(action.getEventId()), envelope),
-                             sink);
+                retrigger(action, "distribution-lifecycle-projector", sink);
             }
         }
     }

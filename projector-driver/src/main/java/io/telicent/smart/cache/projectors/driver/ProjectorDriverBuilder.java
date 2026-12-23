@@ -37,7 +37,7 @@ import java.util.function.Supplier;
 public class ProjectorDriverBuilder<TKey, TValue, TOutput> {
 
     private EventSource<TKey, TValue> source;
-    private Duration pollTimeout = Duration.ofSeconds(30);
+    private Supplier<Duration> pollTimeout = () -> Duration.ofSeconds(30);
     private Projector<Event<TKey, TValue>, TOutput> projector;
     private Supplier<Sink<TOutput>> sinkSupplier;
     private long limit = -1;
@@ -76,6 +76,18 @@ public class ProjectorDriverBuilder<TKey, TValue, TOutput> {
      * @return Builder
      */
     public ProjectorDriverBuilder<TKey, TValue, TOutput> pollTimeout(Duration pollTimeout) {
+        this.pollTimeout = pollTimeout != null ? () -> pollTimeout : null;
+        return this;
+    }
+
+    /**
+     * Sets a supplier of the poll timeout, which is consulted before every poll.  This allows the timeout to change
+     * while the driver is running, e.g. to poll briefly during startup and for longer once caught up.
+     *
+     * @param pollTimeout Poll timeout supplier, must never supply {@code null}
+     * @return Builder
+     */
+    public ProjectorDriverBuilder<TKey, TValue, TOutput> pollTimeoutSupplier(Supplier<Duration> pollTimeout) {
         this.pollTimeout = pollTimeout;
         return this;
     }

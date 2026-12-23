@@ -81,8 +81,7 @@ public class ProjectorDriver<TKey, TValue, TOutput> implements Runnable {
 
     @Getter
     private final EventSource<TKey, TValue> source;
-    @Getter
-    private final Duration pollTimeout;
+    private final Supplier<Duration> pollTimeout;
     @Getter
     private final Projector<Event<TKey, TValue>, TOutput> projector;
     private final StallAwareProjector<Event<TKey, TValue>, TOutput> stallAware;
@@ -106,8 +105,8 @@ public class ProjectorDriver<TKey, TValue, TOutput> implements Runnable {
      * Creates a new driver
      *
      * @param source                  Event source from which to read events
-     * @param pollTimeout             Maximum time to wait for an {@link EventSource#poll(Duration)} operation to
-     *                                succeed
+     * @param pollTimeout             Supplies the maximum time to wait for an {@link EventSource#poll(Duration)}
+     *                                operation to succeed, consulted before every poll
      * @param projector               Projector to project the events with
      * @param outputSinkSupplier      A supplier that can provide a sink to which projected events will be output
      * @param limit                   The maximum number of events to project before stopping, negative values are
@@ -125,7 +124,7 @@ public class ProjectorDriver<TKey, TValue, TOutput> implements Runnable {
      *                                expects to deal with a very low throughput topic then there is no value in these
      *                                warnings and they should be disabled
      */
-    ProjectorDriver(EventSource<TKey, TValue> source, Duration pollTimeout,
+    ProjectorDriver(EventSource<TKey, TValue> source, Supplier<Duration> pollTimeout,
                     Projector<Event<TKey, TValue>, TOutput> projector, Supplier<Sink<TOutput>> outputSinkSupplier,
                     long limit, long maxStalls, long reportBatchSize, String logLabel, String threadName,
                     boolean processingSpeedWarnings) {
@@ -212,10 +211,11 @@ public class ProjectorDriver<TKey, TValue, TOutput> implements Runnable {
                     break;
                 }
 
-                Event<TKey, TValue> event = this.source.poll(this.pollTimeout);
+                Duration timeout = this.pollTimeout.get();
+                Event<TKey, TValue> event = this.source.poll(timeout);
 
                 if (event == null) {
-                    if (!handleStall(sink, expectToBlock)) {
+                    if (!handleStall(sink, expectToBlock, timeout)) {
                         break;
                     }
                 } else {
@@ -282,14 +282,15 @@ public class ProjectorDriver<TKey, TValue, TOutput> implements Runnable {
      *
      * @param sink           Output sink, passed to a stall aware projector
      * @param expectToBlock  Whether the source indicated before the poll that it had no events immediately available
+     * @param timeout        Timeout that was used for the poll
      * @return True if the projection should continue polling, false if it should stop
      */
-    private boolean handleStall(Sink<TOutput> sink, boolean expectToBlock) {
+    private boolean handleStall(Sink<TOutput> sink, boolean expectToBlock, Duration timeout) {
         // Log timeout, whether we choose to abort depends on whether we were expecting to block or not i.e.
         // whether the source reliably reported the availability of further events
         LOGGER.debug("{} Timed out waiting for Event Source to return more events, waited {}",
                      this.logLabel,
-                     this.pollTimeout);
+                     timeout);
         this.stalls.add(1, this.metricAttributes);
         this.consecutiveStallsCount++;
 
@@ -374,6 +375,15 @@ public class ProjectorDriver<TKey, TValue, TOutput> implements Runnable {
         this.tracker.itemReceived();
         this.projector.project(event, sink);
         this.tracker.itemProcessed();
+    }
+
+    /**
+     * Gets the poll timeout that would be used if the event source were polled now
+     *
+     * @return Poll timeout
+     */
+    public Duration getPollTimeout() {
+        return this.pollTimeout.get();
     }
 
     private void closeSource() {

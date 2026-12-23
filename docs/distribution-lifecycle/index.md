@@ -360,9 +360,10 @@ DistributionLifecycleTracker tracker
 ```
 
 Note that the provided consumer group, `your-consumer-group` in the above example, **MUST** be a unique consumer group
-for your application.  If your application may have multiple replicas then this value **SHOULD** include some
+for your application.  If your application may have multiple replicas then this value **MUST** include some
 deterministic per-replica component to ensure that each replica can separately listen, and react, to lifecycle events as
-needed.
+needed.  Replicas that share a consumer group compete for the topic's partitions, and a replica that is not assigned any
+partitions fails to start once the [startup timeout](#startup-timeout) elapses.
 
 The options class provides two helper methods for application developers:
 
@@ -439,9 +440,25 @@ The following table details the supported configuration variables for the `Distr
 | `DISTRIBUTION_LIFECYCLE_ENABLED`          | Enables the Distribution Lifecycle feature                           | `false` |
 | `DISTRIBUTION_LIFECYCLE_STATE_FILE`       | Specifies the path to the [state file](#file-backed-state-store)     |         |
 | `DISTRIBUTION_LIFECYCLE_LISTENER_THREADS` | Specifies number of threads used to dispatch [listeners](#listeners) | `1`     |
+| `DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT` | Maximum total time for validation, connection and catch-up (ISO-8601 duration) | `PT15S` |
 
 See also [Supported Kafka Configuration Variables](../event-sources/kafka.md#supported-configuration-variables) if you
 will also be obtaining [`KafkaConfiguration`](../event-sources/kafka.md#configuration-helper) from the environment.
+
+### Startup timeout
+
+`DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT` is a maximum total startup time, including source validation,
+connection and catch-up (default `PT15S`). Startup returns as soon as the tracker is ready; increasing this
+setting does not add a fixed delay. A background failure or premature exit fails startup immediately.
+Kafka readiness requires assigned partitions, known zero lag, and all delivered events processed. An empty
+topic is healthy. For other event sources, an empty poll after processing all delivered events is sufficient
+when `remaining()` cannot report a count; sources must not use empty polls to indicate unfinished connection
+setup. Sources reporting a count must report zero before startup can succeed.
+
+A Kafka tracker that is not assigned any partitions, e.g. because another running instance has the same consumer group,
+cannot see lifecycle events so fails to start when the timeout elapses. This includes the overlap during a rolling
+update, where the old and new instances must not share a consumer group. Kafka may also keep a killed instance in the
+group until its session times out (45 seconds by default), so allow for this in the timeout if restarts reuse the group.
 
 ## Dependency
 

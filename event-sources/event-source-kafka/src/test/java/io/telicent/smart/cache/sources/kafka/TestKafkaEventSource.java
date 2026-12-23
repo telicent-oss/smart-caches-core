@@ -90,6 +90,47 @@ public class TestKafkaEventSource extends AbstractEventSourceTests<Integer, Stri
         return true;
     }
 
+    @Test
+    public void givenUnassignedConsumer_whenPollingEmpty_thenNotCaughtUpUntilAssigned() {
+        try (MockKafkaEventSource<Integer, String> source = createMockKafkaEventSource(Collections.emptyList())) {
+            MockConsumer<Integer, String> consumer = source.getMockConsumer();
+            consumer.schedulePollTask(() -> {
+                if (consumer.subscription().isEmpty()) {
+                    consumer.assign(Collections.emptyList());
+                } else {
+                    consumer.rebalance(Collections.emptyList());
+                }
+            });
+            Assert.assertNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertFalse(source.isCaughtUp());
+            Assert.assertNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertFalse(source.isCaughtUp(), "Multiple empty polls without assignment are not readiness");
+            consumer.schedulePollTask(() -> {
+                List<TopicPartition> partitions = List.of(new TopicPartition(TEST_TOPIC, 0));
+                if (consumer.subscription().isEmpty()) {
+                    consumer.assign(partitions);
+                } else {
+                    consumer.rebalance(partitions);
+                }
+            });
+            Assert.assertNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertTrue(source.isCaughtUp(), "An assigned empty topic should be ready immediately");
+        }
+    }
+
+    @Test
+    public void givenBufferedEvents_whenCheckingCatchUp_thenWaitsUntilAllEventsDelivered() {
+        try (MockKafkaEventSource<Integer, String> source = createMockKafkaEventSource(createSampleData(3))) {
+            Assert.assertNotNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertFalse(source.isCaughtUp());
+            Assert.assertNotNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertFalse(source.isCaughtUp());
+            Assert.assertNotNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertNull(source.poll(Duration.ofMillis(250)));
+            Assert.assertTrue(source.isCaughtUp());
+        }
+    }
+
     @DataProvider(name = "kafka-poll-unrecoverable-errors")
     protected Object[][] getKafkaPollUnrecoverableErrors() {
         TopicPartition foo = new TopicPartition("foo", 0);

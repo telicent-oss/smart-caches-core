@@ -42,12 +42,16 @@ import org.testng.annotations.*;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 // java:S3577 - test support class, not a test class - no tests to run
 @SuppressWarnings("java:S3577")
@@ -295,6 +299,71 @@ public class DockerTestDistributionLifecycleConfiguration {
                 Assert.assertEquals(counter.count(RESTART_DISTRIBUTION), 0,
                                     "Previously committed lifecycle events should not be re-read when the state store is intact");
             }
+        }
+    }
+
+    private DistributionLifecycleTracker createTracker(String consumerGroup, String startupTimeout) {
+        return createTracker(consumerGroup, startupTimeout, new GlobalDistributionLifecycleStoreMemory());
+    }
+
+    private DistributionLifecycleTracker createTracker(String consumerGroup, String startupTimeout,
+                                                       DistributionLifecycleStateStore stateStore) {
+        Properties properties = new Properties();
+        properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_ENABLED, "true");
+        properties.put(DistributionLifecycleConfiguration.DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT, startupTimeout);
+        properties.put(KafkaConfiguration.BOOTSTRAP_SERVERS, this.kafka.getBootstrapServers());
+        properties.put(KafkaConfiguration.CONSUMER_GROUP, consumerGroup);
+        properties.put(KafkaConfiguration.INPUT_TOPIC, DistributionLifecycleConfiguration.DEFAULT_LIFECYCLE_TOPIC);
+        Configurator.setSingleSource(new PropertiesSource(properties));
+        return DistributionLifecycleConfiguration.createTracker(
+                KafkaConfiguration.forInputOutputFromConfig(null, null, null, null), APP_ID,
+                stateStore, 1, List.of(new LoggingListener()));
+    }
+
+    @Test(expectedExceptions = IllegalStateException.class, expectedExceptionsMessageRegExp = ".*startup timeout of PT5S elapsed.*")
+    public void givenSourceIdentityCheckUsesWholeTimeout_whenCreatingTracker_thenFailsRatherThanStartingAgain() {
+        // Only delay the check made prior to creating the tracker
+        DistributionLifecycleStateStore slowStore = mock(DistributionLifecycleStateStore.class);
+        when(slowStore.getSourceIdentity()).thenAnswer(invocation -> {
+            Thread.sleep(5_000);
+            return null;
+        }).thenReturn(null);
+        try (slowStore;
+             DistributionLifecycleTracker tracker = createTracker("test-" + consumerId.incrementAndGet(), "PT5S",
+                                                                  slowStore)) {
+            Assert.fail("Should not have started, but is " + tracker.getTrackerState());
+        }
+    }
+
+    @Test
+    public void givenStartupTimeoutNoLongerThanPollTimeout_whenCreatingTracker_thenStarts() {
+        try (DistributionLifecycleTracker tracker = createTracker("test-" + consumerId.incrementAndGet(), "PT5S")) {
+            Assert.assertEquals(tracker.getTrackerState(), TrackerState.RUNNING);
+        }
+    }
+
+    @Test
+    public void givenConsumerGroupHoldingEveryPartition_whenCreatingTracker_thenFailsExplainingWhy() {
+        // Given
+        String group = "test-" + consumerId.incrementAndGet();
+        // NB - Which member gets the only partition is up to Kafka, so add trackers until one misses out
+        List<DistributionLifecycleTracker> running = new ArrayList<>();
+        try {
+            IllegalStateException failure = null;
+            for (int i = 0; i < 10 && failure == null; i++) {
+                try {
+                    running.add(createTracker(group, "PT10S"));
+                } catch (IllegalStateException e) {
+                    failure = e;
+                }
+            }
+
+            // Then
+            Assert.assertNotNull(failure, "A tracker without a partition should not start");
+            Assert.assertTrue(failure.getMessage().contains("not assigned any partitions"), failure.getMessage());
+            Assert.assertTrue(failure.getMessage().contains(group), failure.getMessage());
+        } finally {
+            running.forEach(DistributionLifecycleTracker::close);
         }
     }
 

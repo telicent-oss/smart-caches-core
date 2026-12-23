@@ -1,5 +1,17 @@
 # Change Log
 
+## 1.12.4
+- Distribution Lifecycle improvements:
+    - `DistributionLifecycleTracker` now starts as soon as it has connected to the lifecycle topic and caught up, rather
+      than always waiting for the whole of `DISTRIBUTION_LIFECYCLE_STARTUP_TIMEOUT`.  One time limit now covers all of the
+      startup checks, including the event source identity check, previously it could be used several times over.
+    - **Behaviour change**: a tracker that is not assigned any partitions of the lifecycle topic now fails to start, as it
+      cannot see lifecycle events.  Each running instance **MUST** use its own consumer group.
+    - A lifecycle event that the application reported as `Failed` is now only retried again once the application has
+      responded to the previous retry, so a slow response no longer causes it to be run twice.
+- Projector Driver improvements:
+    - Added `pollTimeoutSupplier()` to `ProjectorDriverBuilder` to allow the poll timeout to vary while running.
+
 ## 1.12.3
 
 - Data Security improvements:

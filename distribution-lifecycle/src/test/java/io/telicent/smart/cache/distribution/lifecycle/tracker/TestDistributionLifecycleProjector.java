@@ -38,6 +38,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.telicent.smart.cache.distribution.lifecycle.Util.action;
 import static io.telicent.smart.cache.distribution.lifecycle.Util.event;
@@ -64,6 +65,57 @@ public class TestDistributionLifecycleProjector {
         projector.project(event(LifecycleAction.DOCUMENT_FORMAT,
                                 action(UUID.randomUUID(), "distro", DistributionLifecycleState.Active,
                                        DistributionLifecycleState.Deleted)), sink);
+    }
+
+    @Test
+    public void givenUnreadySource_whenSeveralPollsAreEmpty_thenOnlyCatchesUpOnceReady() {
+        AtomicBoolean ready = new AtomicBoolean(false);
+        DistributionLifecycleProjector projector = DistributionLifecycleProjector.builder()
+                .store(mock(DistributionLifecycleStateStore.class)).application("test")
+                .startupReady(ready::get).build();
+        try (CollectorSink<Event<LazyUUID, LazyEnvelope>> sink = CollectorSink.of()) {
+            projector.stalled(sink);
+            projector.idle(sink);
+            Assert.assertFalse(projector.isCaughtUp(), "An empty poll while connecting must not signal readiness");
+            ready.set(true);
+            projector.idle(sink);
+            Assert.assertTrue(projector.isCaughtUp(), "Readiness must be checked on subsequent idle polls");
+        }
+    }
+
+    @Test
+    public void givenFailedEvent_whenStalledBeforeCaughtUp_thenRetriggeredOnceOnCatchingUp_andAgainOnlyAfterResponse() {
+        // Given
+        AtomicBoolean ready = new AtomicBoolean(false);
+        LifecycleAction action = action(UUID.randomUUID(), "distro", DistributionLifecycleState.Active,
+                                        DistributionLifecycleState.Deleted);
+        Event<LazyUUID, LazyEnvelope> other = event(LifecycleAction.DOCUMENT_FORMAT, action);
+        DistributionLifecycleStateStore store = mock(DistributionLifecycleStateStore.class);
+        when(store.activeEvents()).thenReturn(List.of(action));
+        when(store.getApplicationState(any(), any())).thenReturn(ApplicationState.Failed);
+        DistributionLifecycleProjector projector =
+                DistributionLifecycleProjector.builder().store(store).application("test").startupReady(ready::get).build();
+
+        try (CollectorSink<Event<LazyUUID, LazyEnvelope>> sink = CollectorSink.of()) {
+            // When and Then
+            projector.stalled(sink);
+            projector.idle(sink);
+            Assert.assertEquals(sink.get().size(), 0, "Must not retry from out of date states");
+            ready.set(true);
+            projector.idle(sink);
+            Assert.assertEquals(sink.get().size(), 1, "Should retry on catching up");
+            projector.project(other, sink);
+            projector.stalled(sink);
+            Assert.assertEquals(sink.get().size(), 2, "Must not retry again until the application responds");
+
+            // And
+            when(store.getApplicationState(any(), any())).thenReturn(ApplicationState.InProgress);
+            projector.project(other, sink);
+            when(store.getApplicationState(any(), any())).thenReturn(ApplicationState.Failed);
+            projector.project(other, sink);
+            projector.stalled(sink);
+            Assert.assertEquals(sink.get().size(), 5, "Should retry once the application has failed again");
+        }
     }
 
     @Test
