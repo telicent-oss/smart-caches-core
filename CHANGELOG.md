@@ -1,11 +1,20 @@
 # Change Log
 
 
-## 1.12.2 (Unreleased)
+## 1.12.3
+- Data Security improvements:
+  - Added server-independent graph authorization methods. Existing Fuseki hooks remain supported but
+    are deprecated for removal in the next major release; supporting Fuseki dependencies are retained for compatibility.
+  - Added a `defaultLabel` method to `DatasetGraphLabelled`, which by default returns `Optional.empty()`
+- Build improvements:
+    - OpenTelemetry SDK upgraded to 1.69.0
+    - Smart Cache Storage upgraded to 0.17.0
+    - Debug tools Docker image base upgraded to `telicent-java21` 1.2.90
+    - Various build and test plugins upgraded to latest available
+    - Fixed processing of results in the authorization engine benchmarks
 
-- Data Security API: added server-independent graph authorization methods. Existing Fuseki hooks remain supported but
-  are deprecated for removal in the next major release; supporting Fuseki dependencies are retained for compatibility.
-  Follow-up: remove those hooks and dependencies in that major release after consumers migrate.
+## 1.12.2
+- Bug fix: kafka no longer stops after restore. 
 - Event Source improvements:
     - `KafkaEventSource.remaining()` now asks the broker for the topic end offsets once after each poll of the
       consumer, rather than for every event delivered, and the event buffer is counted in constant time.  This cuts

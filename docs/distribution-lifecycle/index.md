@@ -154,16 +154,14 @@ The canonical form is versioned via `LifecycleActionFingerprint.FINGERPRINT_VERS
 the hashed content.  If the set of covered fields ever changes then the version **MUST** change with it so fingerprints
 computed under different rules can never be mistaken for one another.
 
-### File-backed State Store
+### Application state stores
 
-Most applications only need to care about the states of distributions, and its own state with regards to processing the
-lifecycle events.  Therefore we provide the `AppDistributionLifecycleStoreFile` state store implementation for this, it
-is backed by a single state file on disk and it ignores any acknowledgement event that does not pertain to itself.
+`AppDistributionLifecycleStoreFile` retains its original JSON implementation and is deprecated.
+Applications should depend on Smart Cache Storage's `distribution-state-hibernate` module and construct
+`HibernateDistributionLifecycleStateStore` with the existing `DatabaseConfiguration` and
+`H2Configuration` APIs. Core does not choose or configure the application's database backend.
 
-```java
-AppDistributionLifecycleStoreFile store 
-  = new AppDistributionLifecycleStoreFile("your-app-id", stateFile);
-```
+See [application state store configuration](state-store.md) for H2 file configuration and rollout.
 
 ## Lifecycle Tracker
 

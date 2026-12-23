@@ -22,6 +22,7 @@ import io.telicent.smart.cache.sources.memory.SimpleEvent;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.mockito.Mockito;
 import org.testng.Assert;
@@ -243,5 +244,47 @@ public class TestKafkaEventSourceRemaining {
         // Then
         Assert.assertEquals(source.remaining(), Long.valueOf(expected(source, 0)));
         Assert.assertEquals(source.remaining(), Long.valueOf(15));
+    }
+
+    @Test
+    public void givenPausedSource_whenAResetFromAnotherThreadWakesTheConsumerDuringTheLagLookup_thenRemainingDoesNotThrow_andTheResetIsApplied()
+            throws InterruptedException {
+        // Given: some events read, then delivery paused, as Smart Cache Graph does before restoring a backup
+        int total = 20;
+        MockKafkaEventSource<Integer, String> source = createSource(total);
+        for (int i = 0; i < total; i++) {
+            take(source);
+        }
+        source.pause();
+        Assert.assertNull(source.poll(POLL));
+
+        // When: the restore asks for the offsets to be reset from its own thread, so the reset is deferred to the
+        // polling thread and the consumer is woken up to break it out of any poll() in progress...
+        Thread restore = new Thread(() -> source.resetOffsets(Map.of(PARTITION, 5L)));
+        restore.start();
+        restore.join();
+        // ...but the polling thread was not in poll(): it was asking the broker for the lag, which is where a real
+        // KafkaConsumer throws the pending wakeup (seen in Graph: KafkaConsumer.endOffsets() from calculateLag())
+        Mockito.doThrow(new WakeupException()).doCallRealMethod().when(this.policy)
+               .currentLag(TestKafkaEventSource.TEST_TOPIC);
+
+        // Then: remaining() must not throw, otherwise the ProjectorDriver calling it aborts and ingest stops for good
+        source.remaining();
+
+        // And: the deferred reset is still applied, so after resuming events are delivered again from offset 5
+        Assert.assertNull(source.poll(POLL));
+        source.resume();
+        for (int offset = 5; offset < total; offset++) {
+            source.getMockConsumer()
+                  .addRecord(new ConsumerRecord<>(PARTITION.topic(), PARTITION.partition(), offset, offset,
+                                                  "event-" + offset));
+        }
+        Event<Integer, String> next = null;
+        for (int attempt = 0; attempt < 10 && next == null; attempt++) {
+            next = source.poll(POLL);
+        }
+        Assert.assertNotNull(next, "No event delivered after the reset and resume");
+        Assert.assertEquals(next.key(), Integer.valueOf(5));
+        Assert.assertEquals(source.remaining(), Long.valueOf(total - 6));
     }
 }

@@ -44,6 +44,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 
 // java:S2925 - Thread.sleep is required when waiting on real Kafka/Docker in integration tests
 @SuppressWarnings({ "unchecked", "resource", "java:S2925" })
@@ -286,6 +287,37 @@ public class TestDistributionLifecycleTracker {
             // Then
             Assert.fail("Expected creation to fail due to high lag");
         }
+    }
+
+    @Test
+    public void givenVeryLaggyEventStore_whenCreatingTrackerFails_thenProjectionStops() throws InterruptedException {
+        // Given
+        final EventSource<LazyUUID, LazyEnvelope> eventSource = laggyEventSource(1_000_000);
+        final DistributionLifecycleStateStore stateStore = mock(DistributionLifecycleStateStore.class);
+
+        // When
+        Assert.expectThrows(IllegalStateException.class, () -> DistributionLifecycleTracker.builder()
+                                                                                           .eventSource(eventSource)
+                                                                                           .stateStore(stateStore)
+                                                                                           .listeners(List.of(
+                                                                                                   new LoggingListener()))
+                                                                                           .listenerThreads(1)
+                                                                                           .pollTimeout(
+                                                                                                   SHORT_POLL_TIMEOUT)
+                                                                                           .trackerStartupTimeout(
+                                                                                                   SHORT_STARTUP_TIMEOUT)
+                                                                                           .trackerCheckInterval(
+                                                                                                   SHORT_CHECK_INTERVAL)
+                                                                                           .application("test")
+                                                                                           .build());
+
+        // Then
+        // A failed startup must stop the projection, otherwise it carries on consuming events and writing to the state
+        // store that startup has already closed
+        int callsAfterFailure = mockingDetails(stateStore).getInvocations().size();
+        Thread.sleep(500);
+        Assert.assertEquals(mockingDetails(stateStore).getInvocations().size(), callsAfterFailure,
+                            "State store should receive no further calls once tracker startup has failed");
     }
 
     private static DistributionLifecycleTracker.DistributionLifecycleTrackerBuilder trackerBuilder(

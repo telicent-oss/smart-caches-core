@@ -45,7 +45,11 @@ import java.util.*;
  * This implementation focuses only on the information relevant to that specific application and ignores events
  * pertaining to other applications.
  * </p>
+ *
+ * @deprecated Use the Hibernate distribution lifecycle state store supplied by Smart Cache Storage.
+ * This JSON implementation is retained unchanged for existing callers.
  */
+@Deprecated
 public class AppDistributionLifecycleStoreFile extends AbstractAppDistributionLifecycleStore implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(AppDistributionLifecycleStoreFile.class);
     public static final String TMP_EXTENSION = ".tmp";

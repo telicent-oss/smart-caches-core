@@ -27,6 +27,7 @@ jobs:
           java-version: '21'
 
       - name: Build JMH benchmark module
+        id: build
         run: |
           mvn -B -DskipTests clean package
 
@@ -37,12 +38,16 @@ jobs:
             -rf json \
             -rff benchmarks/auth-results.json
 
+      - name: Prepare Auth Engine throughput results
+        run: jq -e -f .github/scripts/jmh-throughput.jq benchmarks/auth-results.json > benchmarks/auth-throughput.json
+
       - name: Store Auth Engine benchmark result
         uses: benchmark-action/github-action-benchmark@v1
         with:
-          name: Run Auth Engine Benchmark
-          tool: 'jmh'
-          output-file-path: benchmarks/auth-results.json
+          # Corrected fixtures start a new series; retain the old data for reference.
+          name: Run Auth Engine Benchmark v2
+          tool: 'customBiggerIsBetter'
+          output-file-path: benchmarks/auth-throughput.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: true
           alert-threshold: '200%'
@@ -50,19 +55,28 @@ jobs:
           fail-on-alert: true
           alert-comment-cc-users: '@TelicentPaul'
 
+      # An authorization benchmark failure must not suppress the independent JWT suite.
       - name: Run JWT Parsing Benchmark
+        id: jwt
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           java -jar benchmarks/target/benchmarks.jar \
           JwtParsingBenchmark \
             -rf json \
             -rff benchmarks/jwt-results.json
 
+      - name: Prepare JWT throughput results
+        id: jwt_results
+        if: ${{ !cancelled() && steps.jwt.outcome == 'success' }}
+        run: jq -e -f .github/scripts/jmh-throughput.jq benchmarks/jwt-results.json > benchmarks/jwt-throughput.json
+
       - name: Store JWT benchmark result
+        if: ${{ !cancelled() && steps.jwt_results.outcome == 'success' }}
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Run JWT Parsing Benchmark
-          tool: 'jmh'
-          output-file-path: benchmarks/jwt-results.json
+          tool: 'customBiggerIsBetter'
+          output-file-path: benchmarks/jwt-throughput.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: true
           alert-threshold: '200%'
