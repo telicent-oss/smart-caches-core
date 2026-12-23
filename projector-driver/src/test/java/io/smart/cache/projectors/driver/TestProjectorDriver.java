@@ -39,6 +39,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Queue;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -611,6 +612,46 @@ public class TestProjectorDriver {
         // And
         Assert.assertEquals(source.eventsYielded(), 0);
         Assert.assertTrue(source.isClosed());
+    }
+
+    @Test
+    public void givenPollTimeoutSupplier_whenProjecting_thenConsultedBeforeEveryPoll() {
+        // Given
+        List<Duration> polls = new CopyOnWriteArrayList<>();
+        InfiniteEventSource source = new InfiniteEventSource("Event %,d", 1_000) {
+            @Override
+            public Event<Integer, String> poll(Duration timeout) {
+                polls.add(timeout);
+                return null;
+            }
+        };
+        Queue<Duration> timeouts =
+                new ConcurrentLinkedQueue<>(List.of(Duration.ofMillis(1), Duration.ofMillis(2), Duration.ofMillis(3)));
+        ProjectorDriver<Integer, String, Event<Integer, String>> driver =
+                ProjectorDriver.<Integer, String, Event<Integer, String>>create()
+                               .source(source)
+                               .projector(new NoOpProjector<>())
+                               .destination(NullSink.of())
+                               .unlimited()
+                               .pollTimeoutSupplier(timeouts::poll)
+                               .maxStalls(3)
+                               .build();
+
+        // When
+        awaitDriverSuccess(this.runDriver(driver));
+
+        // Then
+        Assert.assertEquals(polls, List.of(Duration.ofMillis(1), Duration.ofMillis(2), Duration.ofMillis(3)));
+    }
+
+    @Test(expectedExceptions = NullPointerException.class, expectedExceptionsMessageRegExp = "Poll Timeout cannot be null")
+    public void givenNullPollTimeout_whenBuildingDriver_thenNPE() {
+        ProjectorDriver.<Integer, String, Event<Integer, String>>create()
+                       .source(new InfiniteEventSource("Event %,d", 1_000))
+                       .projector(new NoOpProjector<>())
+                       .destination(NullSink.of())
+                       .pollTimeout(null)
+                       .build();
     }
 
     @Test

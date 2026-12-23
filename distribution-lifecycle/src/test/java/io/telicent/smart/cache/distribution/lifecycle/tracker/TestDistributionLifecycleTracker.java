@@ -35,6 +35,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -43,6 +48,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 
@@ -256,8 +262,8 @@ public class TestDistributionLifecycleTracker {
 
     private static EventSource<LazyUUID, LazyEnvelope> laggyEventSource(int initialLag) {
         AtomicLong lag = new AtomicLong(initialLag);
-        return new TestEventSource(() -> false, () -> lag.get() > 0L ? lag.decrementAndGet() : 0L, duration ->
-                lag.get() > 0L ? Util.event(LifecycleAction.DOCUMENT_FORMAT,
+        return new TestEventSource(() -> false, lag::get, duration ->
+                lag.getAndUpdate(value -> Math.max(0L, value - 1)) > 0L ? Util.event(LifecycleAction.DOCUMENT_FORMAT,
                                             Util.action(UUID.randomUUID(), "https://example.org/distribution",
                                                         DistributionLifecycleState.Unregistered,
                                                         DistributionLifecycleState.Registered)) : null);
@@ -318,6 +324,121 @@ public class TestDistributionLifecycleTracker {
         Thread.sleep(500);
         Assert.assertEquals(mockingDetails(stateStore).getInvocations().size(), callsAfterFailure,
                             "State store should receive no further calls once tracker startup has failed");
+    }
+
+    @Test(timeOut = 10_000)
+    public void givenLastEventStillProcessing_whenLagIsZero_thenWaitsForStateStore() throws Exception {
+        CountDownLatch processing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        DistributionLifecycleStateStore store = mock(DistributionLifecycleStateStore.class);
+        LifecycleAction action = Util.action(UUID.randomUUID(), "https://example.org/distribution",
+                DistributionLifecycleState.Unregistered, DistributionLifecycleState.Registered);
+        doAnswer(invocation -> {
+            processing.countDown();
+            Assert.assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(store).add(action);
+        AtomicBoolean delivered = new AtomicBoolean();
+        EventSource<LazyUUID, LazyEnvelope> source = new TestEventSource(() -> false, () -> 0L,
+                timeout -> delivered.getAndSet(true) ? null : Util.event(LifecycleAction.DOCUMENT_FORMAT, action));
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<DistributionLifecycleTracker> startup = executor.submit(() ->
+                    trackerBuilder(source).stateStore(store).trackerStartupTimeout(Duration.ofSeconds(5)).build());
+            try {
+                Assert.assertTrue(processing.await(5, TimeUnit.SECONDS));
+                Assert.assertFalse(startup.isDone(), "Zero source lag must not bypass event processing");
+            } finally {
+                release.countDown();
+            }
+            try (DistributionLifecycleTracker tracker = startup.get(5, TimeUnit.SECONDS)) {
+                Assert.assertTrue(tracker.isRunning());
+            }
+        }
+    }
+
+    @Test(timeOut = 10_000)
+    public void givenTwoMinuteTimeout_whenHealthyWithUnknownLag_thenStartsPromptly() {
+        try (DistributionLifecycleTracker tracker = trackerBuilder(blockingEventSource())
+                .trackerStartupTimeout(Duration.ofMinutes(2)).build()) {
+            Assert.assertEquals(tracker.getTrackerState(), TrackerState.RUNNING);
+        }
+    }
+
+    @Test(timeOut = 10_000)
+    public void givenEmptyTopicWithKnownZeroLag_whenStarting_thenStartsPromptly() {
+        AtomicInteger polls = new AtomicInteger();
+        EventSource<LazyUUID, LazyEnvelope> source = new TestEventSource(() -> false, () -> 0L, timeout -> {
+            polls.incrementAndGet();
+            return null;
+        });
+        try (DistributionLifecycleTracker tracker = trackerBuilder(source)
+                .trackerStartupTimeout(Duration.ofMinutes(2)).build()) {
+            Assert.assertTrue(polls.get() > 0, "Zero lag before the first poll is not proof of connection");
+            Assert.assertTrue(tracker.isRunning());
+        }
+    }
+
+    @Test
+    public void givenEmptyPollsWithPositiveLag_whenStarting_thenWaitsUntilLagIsZero() {
+        AtomicInteger polls = new AtomicInteger();
+        EventSource<LazyUUID, LazyEnvelope> source = new TestEventSource(() -> false,
+                () -> polls.get() < 4 ? 1L : 0L, timeout -> {
+                    polls.incrementAndGet();
+                    return null;
+                });
+        try (DistributionLifecycleTracker tracker = trackerBuilder(source).build()) {
+            Assert.assertTrue(polls.get() >= 4);
+            Assert.assertTrue(tracker.isRunning());
+        }
+    }
+
+    @Test
+    public void givenEmptyPollWithLag_whenLaterPollFails_thenStartupFailsImmediately() {
+        AtomicInteger polls = new AtomicInteger();
+        EventSource<LazyUUID, LazyEnvelope> source = new TestEventSource(() -> false, () -> 1L, timeout -> {
+            if (polls.incrementAndGet() > 1) {
+                throw new EventSourceException("Connection lost while catching up");
+            }
+            return null;
+        });
+        IllegalStateException failure = Assert.expectThrows(IllegalStateException.class,
+                () -> trackerBuilder(source).trackerStartupTimeout(Duration.ofMinutes(2)).build());
+        Assert.assertTrue(failure.getMessage().contains("projection failed"));
+    }
+
+    @Test(timeOut = 10_000)
+    public void givenPollTimeoutLongerThanStartupTimeout_whenStarting_thenStarts_andLongPollsUsedOnceCaughtUp()
+            throws Exception {
+        CountDownLatch longPoll = new CountDownLatch(1);
+        EventSource<LazyUUID, LazyEnvelope> source = new TestEventSource(() -> false, () -> 0L, timeout -> {
+            if (timeout.equals(Duration.ofMinutes(1))) {
+                longPoll.countDown();
+            }
+            try {
+                Thread.sleep(Math.min(timeout.toMillis(), 1_000L));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        });
+        try (DistributionLifecycleTracker tracker = trackerBuilder(source).pollTimeout(Duration.ofMinutes(1))
+                .trackerStartupTimeout(Duration.ofSeconds(5)).build()) {
+            Assert.assertTrue(tracker.isRunning());
+            Assert.assertTrue(longPoll.await(5, TimeUnit.SECONDS), "Configured timeout should be used once caught up");
+        }
+    }
+
+    @Test
+    public void givenNeverCaughtUpSource_whenStarting_thenUsesOneTimeout() {
+        EventSource<LazyUUID, LazyEnvelope> source = new TestEventSource(() -> false, () -> 1L);
+        // NB - Long enough that a slow machine can't push a single timeout past the double timeout we're checking for
+        Duration timeout = Duration.ofSeconds(3);
+        long start = System.nanoTime();
+        Assert.expectThrows(IllegalStateException.class,
+                            () -> trackerBuilder(source).trackerStartupTimeout(timeout).build());
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+        Assert.assertTrue(elapsed.compareTo(timeout) >= 0, "Startup gave up early after " + elapsed);
+        Assert.assertTrue(elapsed.compareTo(timeout.multipliedBy(2)) < 0, "Startup used more than one timeout: " + elapsed);
     }
 
     private static DistributionLifecycleTracker.DistributionLifecycleTrackerBuilder trackerBuilder(

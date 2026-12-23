@@ -220,6 +220,45 @@ public class DockerTestDistributionLifecycleTracker {
     }
 
     @Test
+    public void givenAssignedConsumerProcessingBacklog_whenStartupTimesOut_thenReportsCatchUpLag() {
+        CountDownLatch processing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        DistributionLifecycleStateStore stateStore = new GlobalDistributionLifecycleStoreMemory() {
+            @Override
+            public void add(LifecycleAction action) {
+                super.add(action);
+                processing.countDown();
+                try {
+                    // Keep the first event in processing until startup times out and cancellation interrupts us.
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        try {
+            try (Sink<Event<LazyUUID, LazyEnvelope>> sink = createSink()) {
+                for (int i = 0; i < 40; i++) {
+                    sendDistributionEvent(sink, "backlog-" + i, DistributionLifecycleState.Unregistered,
+                                          DistributionLifecycleState.Registered);
+                }
+            }
+            IllegalStateException failure = Assert.expectThrows(IllegalStateException.class,
+                    () -> DistributionLifecycleTracker.builder()
+                            .eventSource(createSource()).stateStore(stateStore)
+                            .listenerThreads(1).application(APP_ID)
+                            .trackerStartupTimeout(Duration.ofSeconds(10)).build());
+
+            Assert.assertEquals(processing.getCount(), 0L, "The consumer must have received and processed an event");
+            Assert.assertTrue(failure.getMessage().contains("did not catch up"), failure.getMessage());
+            Assert.assertFalse(failure.getMessage().contains("not assigned any partitions"), failure.getMessage());
+        } finally {
+            release.countDown();
+            stateStore.close();
+        }
+    }
+
+    @Test
     public void givenTracker_whenReceivingEventsFromKafka_thenTrackerUpdatesStateStore() {
         // Given
         try (DistributionLifecycleStateStore stateStore = createStateStore()) {
