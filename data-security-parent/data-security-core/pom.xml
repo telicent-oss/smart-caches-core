@@ -18,6 +18,37 @@
 
     <dependencies>
         <dependency>
+            <groupId>org.apache.jena</groupId>
+            <artifactId>jena-fuseki-core</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.apache.jena</groupId>
+            <artifactId>jena-fuseki-main</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.eclipse.jetty.ee11</groupId>
+                    <artifactId>jetty-ee11-servlet</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.eclipse.jetty.ee11</groupId>
+                    <artifactId>jetty-ee11-servlets</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.eclipse.jetty</groupId>
+                    <artifactId>jetty-security</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.eclipse.jetty</groupId>
+                    <artifactId>jetty-xml</artifactId>
+                </exclusion>
+                <exclusion>
+                    <artifactId>bcprov-jdk18on</artifactId>
+                    <groupId>org.bouncycastle</groupId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
             <groupId>io.telicent.smart-caches</groupId>
             <artifactId>jwt-auth-common</artifactId>
             <version>${project.version}</version>
@@ -55,38 +86,6 @@
         <dependency>
             <groupId>org.apache.jena</groupId>
             <artifactId>jena-arq</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.apache.jena</groupId>
-            <artifactId>jena-fuseki-core</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.apache.jena</groupId>
-            <artifactId>jena-fuseki-main</artifactId>
-            <exclusions>
-                <exclusion>
-                    <groupId>org.eclipse.jetty.ee11</groupId>
-                    <artifactId>jetty-ee11-servlet</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.eclipse.jetty.ee11</groupId>
-                    <artifactId>jetty-ee11-servlets</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.eclipse.jetty</groupId>
-                    <artifactId>jetty-security</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.eclipse.jetty</groupId>
-                    <artifactId>jetty-xml</artifactId>
-                </exclusion>
-                <exclusion>
-                    <artifactId>bcprov-jdk18on</artifactId>
-                    <groupId>org.bouncycastle</groupId>
-                </exclusion>
-            </exclusions>
         </dependency>
 
         <dependency>
@@ -170,8 +169,6 @@
                             <ignoredUnusedDeclaredDependencies combine.children="append">
                                 <!-- Only used at runtime, as the tests' SLF4J provider -->
                                 <ignoredUnusedDeclaredDependency>ch.qos.logback:logback-classic</ignoredUnusedDeclaredDependency>
-                                <!-- Provided to the Fuseki servers that load the data security plugins, not referenced by name -->
-                                <ignoredUnusedDeclaredDependency>io.telicent.jena:jena-fuseki-kafka-module</ignoredUnusedDeclaredDependency>
                                 <!-- Part of the plugin API offered to consumers, not referenced by name here -->
                                 <ignoredUnusedDeclaredDependency>io.telicent.smart-caches:observability-core</ignoredUnusedDeclaredDependency>
                             </ignoredUnusedDeclaredDependencies>

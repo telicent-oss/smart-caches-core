@@ -15,11 +15,12 @@
  */
 package io.telicent.smart.cache.security.data;
 
+import org.apache.jena.fuseki.servlets.HttpAction;
+
 import io.telicent.smart.cache.security.data.labels.SecurityLabelsParser;
 import io.telicent.smart.cache.security.data.plugins.DataSecurityPlugin;
 import io.telicent.smart.cache.security.data.labels.SecurityLabels;
 import io.telicent.smart.cache.security.data.requests.RequestContext;
-import org.apache.jena.fuseki.servlets.HttpAction;
 import org.apache.jena.sparql.core.DatasetGraph;
 
 import java.util.Optional;
@@ -74,18 +75,33 @@ public interface DataAccessAuthorizer extends AutoCloseable {
     boolean isSecureDataset(DatasetGraph dataset);
 
     /**
-     * Decides the dataset graph to expose for the given HTTP action, typically by wrapping or filtering the provided
-     * dataset graph based on the current user's security context
-     * <p>
-     * Implementations may return the original dataset graph unmodified, or may return a view of it that restricts
-     * access to only the data the current user is permitted to see.
-     * </p>
-     *
-     * @param action       the current HTTP action containing request and user context
-     * @param datasetGraph the underlying dataset graph
-     * @return an Optional of the dataset graph to use for this action, potentially filtered or wrapped
+     * Legacy Fuseki dataset selection hook.
+     * @param action Fuseki request
+     * @param datasetGraph underlying dataset
+     * @return authorised view, or empty to deny access
+     * @deprecated Use {@link #decideDatasetForRequest(RequestContext, DatasetGraph)} for new integrations.
+     * Retained for compatibility until the next major release.
      */
-    Optional<DatasetGraph> decideDataset(HttpAction action, DatasetGraph datasetGraph);
+    @Deprecated(since = "1.12.2", forRemoval = true)
+    default Optional<DatasetGraph> decideDataset(HttpAction action,
+                                                DatasetGraph datasetGraph) {
+        return Optional.empty();
+    }
+
+    /**
+     * Selects a request-scoped view without coupling the caller to an HTTP server.
+     * Implementations that do not support this transport deny access by default.
+     * The caller keeps this authorizer open until result serialization completes.
+     *
+     * @param request verified identity and request metadata
+     * @param datasetGraph underlying dataset
+     * @return authorised view, or empty when access cannot be established
+     * @throws SecurityException when a known identity is denied access by the dataset's security policy
+     */
+    default Optional<DatasetGraph> decideDatasetForRequest(RequestContext request, DatasetGraph datasetGraph) {
+        return Optional.empty();
+    }
+
 
     /**
      * Closes this authorizer and releases any resources it holds

@@ -1,9 +1,11 @@
 # Change Log
 
-## 1.12.3
 
+## 1.12.3
 - Data Security improvements:
-    - Added a `defaultLabel` method to `DatasetGraphLabelled`, which by default returns `Optional.empty()`
+  - Added server-independent graph authorization methods. Existing Fuseki hooks remain supported but
+    are deprecated for removal in the next major release; supporting Fuseki dependencies are retained for compatibility.
+  - Added a `defaultLabel` method to `DatasetGraphLabelled`, which by default returns `Optional.empty()`
 - Build improvements:
     - OpenTelemetry SDK upgraded to 1.69.0
     - Smart Cache Storage upgraded to 0.17.0
