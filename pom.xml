@@ -112,7 +112,7 @@
         <plugin.compiler>3.16.0</plugin.compiler>
         <plugin.cyclonedx>2.9.3</plugin.cyclonedx>
         <plugin.dependency>3.11.0</plugin.dependency>
-        <plugin.enforcer>3.7.0</plugin.enforcer>
+        <plugin.enforcer>3.8.0</plugin.enforcer>
         <plugin.exec>3.8.0</plugin.exec>
         <plugin.failsafe>3.7.0</plugin.failsafe>
         <plugin.gpg>3.2.8</plugin.gpg>
@@ -124,7 +124,7 @@
         <plugin.lombok>1.18.20.0</plugin.lombok>
         <plugin.shade>3.6.2</plugin.shade>
         <plugin.sonar>5.9.0.7382</plugin.sonar>
-        <plugin.source>3.4.0</plugin.source>
+        <plugin.source>3.5.0</plugin.source>
         <plugin.surefire>3.7.0</plugin.surefire>
         <plugin.versions>2.26.0</plugin.versions>
 
@@ -152,7 +152,7 @@
         <dependency.kafka>3.9.2</dependency.kafka>
         <dependency.logback>1.6.10</dependency.logback>
         <dependency.lombok>1.18.48</dependency.lombok>
-        <dependency.lz4>1.16.0</dependency.lz4>
+        <dependency.lz4>1.17.0</dependency.lz4>
         <dependency.mockito>5.25.0</dependency.mockito>
         <dependency.opentelemetry.agent>2.33.1</dependency.opentelemetry.agent>
         <dependency.opentelemetry.sdk>1.69.1</dependency.opentelemetry.sdk>
@@ -164,7 +164,7 @@
         <dependency.slf4j-test>3.0.3</dependency.slf4j-test>
         <dependency.storage>0.17.0</dependency.storage>
         <dependency.testcontainers>1.21.4</dependency.testcontainers>
-        <dependency.testng>7.12.0</dependency.testng>
+        <dependency.testng>7.13.0</dependency.testng>
         <!-- CVE-2026-49268 - Apache Shiro is a transitive dependency of Apache Jena -->
         <dependency.shiro>2.2.1</dependency.shiro>
 
